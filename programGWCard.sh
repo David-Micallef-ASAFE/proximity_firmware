@@ -1,6 +1,5 @@
 #!/bin/sh
-nrfjprog.exe -f NRF52 --snr 683888222 --recover
-nrfjprog.exe -f NRF52 --snr 683888222 --eraseall
-nrfjprog.exe -f NRF52 --snr 683888222 --program build/pca10056/dualmcu_app/final_image_dualmcu_app.hex
-nrfjprog.exe -f NRF52 --snr 683888222 --pinreset
-nrfjprog.exe -f NRF52 --snr 683888222 -r
+nrfutil.exe device recover --serial-number 1050303546
+nrfutil.exe  device program --serial-number 1050303546 --firmware build/pca10056/dualmcu_app/final_image_dualmcu_app.hex
+nrfutil.exe device reset --serial-number 1050303546
+

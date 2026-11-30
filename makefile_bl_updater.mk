@@ -1,5 +1,8 @@
 include makefile_common.mk
 
+# App area ID in the old bootloader (defaults to the new one: no change)
+bl_updater_old_app_area_id ?= $(app_area_id)
+
 .DEFAULT_GOAL := all
 
 
@@ -136,7 +139,7 @@ define GENERATE_CONFIG_INI
 	    -o $(BL_UPDATER_OLD_CONFIG_INI) \
 	    -om $(BL_UPDATER_BUILD_VARIABLES_MK) \
 	    -vp "old_bl_" \
-	    -ol APP_AREA_ID:$(app_area_id) \
+	    -ol APP_AREA_ID:$(bl_updater_old_app_area_id) \
 	    -hm 0x$(HW_MAGIC) \
 	    -hv 0x$(HW_VARIANT_ID) \
 	    -fb $(FLASH_BASE_ADDR) \

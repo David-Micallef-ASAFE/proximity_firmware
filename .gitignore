@@ -6,6 +6,7 @@ image/*
 
 #exclude license acceptance
 .license_accepted
+.bl_updater_enabled
 
 #do not commit the build outputs
 build/

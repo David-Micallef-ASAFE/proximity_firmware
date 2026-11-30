@@ -36,6 +36,10 @@ bl_updater ?= no
 bl_updater_old_key_file ?= $(KEY_FILE)
 bl_updater_match_app_area_id ?= no
 bl_updater_reset_areas ?= no
+# App area ID currently in the bootloader of the devices being updated.
+# Defaults to the new app_area_id (area ID not changing). Set it to change the
+# app area ID by OTAP, e.g. bl_updater_old_app_area_id=0xA2000409
+bl_updater_old_app_area_id ?=
 ifneq ($(filter-out no,$(bl_updater)),)
 # If Generic Bootloader Updater Tool is requested, the parameter bl_updater
 # specifies the old bootloader size, e.g., "16k" or "32k"
@@ -105,6 +109,7 @@ define SAVE_MAKE_PARAMS
     echo "bl_updater_old_key_file=$(bl_updater_old_key_file)" >> $(1); \
     echo "bl_updater_match_app_area_id=$(bl_updater_match_app_area_id)" >> $(1); \
     echo "bl_updater_reset_areas=$(bl_updater_reset_areas)" >> $(1); \
+    echo "bl_updater_old_app_area_id=$(bl_updater_old_app_area_id)" >> $(1); \
     echo "app_area_id=$(app_area_id)" >> $(1)
 endef
 
@@ -234,6 +239,7 @@ $(BL_UPDATER_HEX): $(BL_UPDATER_ENABLED) $(STACK_HEX) $(BOOTLOADER_HEX) $(APP_HE
 	    bl_updater_match_app_area_id=$(bl_updater_match_app_area_id) \
 	    stack_area_id=$(stack_area_id) \
 	    bl_updater_reset_areas=$(bl_updater_reset_areas) \
+	    bl_updater_old_app_area_id=$(or $(bl_updater_old_app_area_id),$(app_area_id)) \
 	    app_area_id=$(app_area_id)
 
 $(BL_UPDATER_OLD_CONFIG_INI): $(BL_UPDATER_HEX)
