@@ -42,6 +42,8 @@
 #define ASAFE_ENDPOINT_PROXIMITY_MOTION_DST 238
 #define ASAFE_ENDPOINT_PROXIMITY_V2_DST 16
 #define ASAFE_ENDPOINT_UWB_TIMING_DST 30
+#define ASAFE_ENDPOINT_ENTRY_EXIT_REPORT_DST 50    // Entry/Exit proximity report (tag)
+#define ASAFE_ENDPOINT_ENTRY_EXIT_HEARTBEAT_DST 51 // Entry/Exit heartbeat (tag)
 
 /*Device Role*/
 typedef enum

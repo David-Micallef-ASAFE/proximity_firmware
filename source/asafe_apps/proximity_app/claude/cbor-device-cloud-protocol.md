@@ -138,6 +138,18 @@ This is the master list of data keys, and it will be updated as the protocol gro
 | 16 | Ping | Device | Null | W | **Command**. Confirms that the device is listening. The value must be `null`. See §6.2. |
 | 17 | UWB Operation Enabled | Device | Boolean | R/W | `true` = UWB operation is enabled, `false` = disabled. |
 | 18 | Device Management Enabled | Device | Boolean | R/W | `true` = device management is enabled, `false` = disabled. |
+| 19 | Entry/Exit Enabled | Entry/Exit (tag) | Boolean | R/W | Turns on door scanning, proximity reports and the entry/exit heartbeat. Default `false`. See `specEntryExit.md`. |
+| 20 | Entry/Exit Heartbeat Period | Entry/Exit (tag) | Unsigned Integer | R/W | Entry/exit heartbeat period (endpoint 51), in **seconds**. Range **10 – 3600**. Default 60. |
+| 21 | Proximity Enter RSSI | Entry/Exit (tag) | Unsigned Integer | R/W | Episode starts at RSSI ≥ −value dBm (`60` = −60 dBm). Range **20 – 100**. Default 60. |
+| 22 | Proximity Leave Hysteresis | Entry/Exit (tag) | Unsigned Integer | R/W | Leave threshold = enter threshold − value, in **dB**. Range **0 – 30**. Default 6. |
+| 23 | Proximity Leave Windows | Entry/Exit (tag) | Unsigned Integer | R/W | Consecutive 1 s scan windows below the leave threshold that end an episode. Range **1 – 30**. Default 3. |
+| 24 | Proximity Report Period | Entry/Exit (tag) | Unsigned Integer | R/W | Report period while an episode is open, in **seconds**. Range **10 – 300**. Default 30. |
+| 25 | Next Hop Timeout | Entry/Exit (tag) | Unsigned Integer | R/W | Maximum next-hop `last_update` for the tag to count as connected, in **seconds**. Range **2 – 60**. Default 6. |
+| 26 | Connection Change Scan Time | Entry/Exit (tag) | Unsigned Integer | R/W | Door scan time after a connection change, in **seconds**. `0` = off. Range **0 – 60**. Default 15. |
+| 27 | Fast Reconnect Enabled | Entry/Exit (tag) | Boolean | R/W | Force a Wirepas scan when a door episode starts while disconnected. Default `true`. |
+| 28 | Door Advert Enabled | Entry/Exit (anchor) | Boolean | R/W | Anchor sends the entry/exit door advert. Default `false`. |
+
+Keys 19 – 27 return `UNSUPPORTED_OP` on anchors, and key 28 returns `UNSUPPORTED_OP` on tags.
 
 ### 6.1 Node Role Values (Key 3)
 
@@ -412,3 +424,4 @@ Keys 5, 6 and 8 carry secret key material in clear CBOR. This protocol assumes t
 | 0.20 | 2026-10-22 | Added key 16 Ping command (§6.2) and example 7.7. |
 | 0.21 | 2026-10-26 | Added keys 17 UWB Operation Enabled and 18 Device Management Enabled (Device, Boolean, R/W), and example 7.8. |
 | 0.22 | 2026-11-09 | Node Role (key 3, §6.1) now uses the Wirepas SDK `app_lib_settings_role_e` values exactly; the earlier base-role + flag encoding (e.g. `0x82`) was wrong. Example 7.1 updated to `0x42`. |
+| 0.23 | 2026-11-30 | Added Entry/Exit keys 19 – 27 (tag) and 28 (anchor). See `specEntryExit.md` §5.1. |

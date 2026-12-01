@@ -19,6 +19,7 @@
 #include "as_protocol.h"
 #include "as_storage.h"
 #include "as_proximity.h"
+#include "as_wirepas.h"
 
 #define DEBUG_LOG_MODULE_NAME "AS STATUS"
 #define DEBUG_LOG_MAX_LEVEL LVL_INFO
@@ -55,6 +56,66 @@ bool asWirepasSinkRouteEstablished()
     app_lib_state_route_info_t routeInfo;
     lib_state->getRouteInfo(&routeInfo);
     return (routeInfo.state == APP_LIB_STATE_ROUTE_STATE_VALID);
+}
+
+app_lib_data_send_res_e asWirepasSendTracked(uint8_t *buffer, uint8_t size, uint8_t srcEndpoint, uint8_t destEndpoint,
+                                             app_lib_data_tracking_id_t trackingId, app_lib_data_data_sent_cb_f sentCb)
+{
+    app_lib_data_to_send_t data_to_send = {0};
+    data_to_send.bytes = (const uint8_t *)buffer;
+    data_to_send.num_bytes = size;
+    data_to_send.dest_address = APP_ADDR_ANYSINK;
+    data_to_send.src_endpoint = srcEndpoint;
+    data_to_send.dest_endpoint = destEndpoint;
+    data_to_send.qos = APP_LIB_DATA_QOS_NORMAL;
+    data_to_send.flags = APP_LIB_DATA_SEND_FLAG_TRACK;
+    data_to_send.tracking_id = trackingId;
+
+    // Shared data keeps our tracking id and gives it back in the sent callback
+    return Shared_Data_sendData(&data_to_send, sentCb);
+}
+
+#define AS_WIREPAS_MAX_NBORS 16
+static app_lib_state_nbor_info_t nborInfo[AS_WIREPAS_MAX_NBORS];
+
+bool asWirepasIsConnected(uint16_t maxNextHopAgeS, asWirepasLinkInfo_t *linkInfo)
+{
+    app_lib_state_route_info_t routeInfo;
+    app_lib_state_nbor_list_t nbors;
+
+    if (lib_state->getRouteInfo(&routeInfo) != APP_RES_OK ||
+        routeInfo.state != APP_LIB_STATE_ROUTE_STATE_VALID)
+    {
+        return false;
+    }
+
+    nbors.number_nbors = AS_WIREPAS_MAX_NBORS;
+    nbors.nbors = nborInfo;
+    if (lib_state->getNbors(&nbors) != APP_RES_OK)
+    {
+        return false;
+    }
+
+    // The route alone stays VALID for a while after the next hop is gone, so also check when it was last heard
+    for (uint32_t i = 0; i < nbors.number_nbors; i++)
+    {
+        if (nborInfo[i].address == routeInfo.next_hop)
+        {
+            if (nborInfo[i].last_update > maxNextHopAgeS)
+            {
+                return false;
+            }
+            if (linkInfo != NULL)
+            {
+                linkInfo->nextHop = routeInfo.next_hop;
+                linkInfo->nextHopRssi = nborInfo[i].norm_rssi;
+                linkInfo->cost = routeInfo.cost;
+            }
+            return true;
+        }
+    }
+    // Next hop not in the neighbour list
+    return false;
 }
 
 /**

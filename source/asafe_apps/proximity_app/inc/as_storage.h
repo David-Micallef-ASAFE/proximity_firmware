@@ -23,4 +23,9 @@
 void asStorageInit();
 void asStorageWriteProximitySettings();
 
+/* Entry/Exit settings record (AS_ENTRY_EXIT_RECORD_TAG). The owner module (asBLEScanner / asBLEAdvertiser)
+   defines the layout. Read returns false if the record is missing or not exactly len bytes. */
+bool asStorageReadEntryExitSettings(void *data, size_t len);
+bool asStorageWriteEntryExitSettings(const void *data, size_t len);
+
 #endif /* __AS_STORAGE_H_ */

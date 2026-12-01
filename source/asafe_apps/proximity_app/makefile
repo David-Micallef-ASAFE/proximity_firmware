@@ -32,6 +32,14 @@ INCLUDES += -I$(SRCS_PATH)lib
 #Device Type
 CFLAGS += -DASAFE_DEVICE_TYPE=$(asafe_device_type)
 
+#Development build - skip provisioning, configure node from default_network_* and start in RUN mode
+ifeq ($(DEVELOPMENT),yes)
+$(warning ***********************************************************************)
+$(warning WARNING: DEVELOPMENT=yes - provisioning is skipped, NOT for production!)
+$(warning ***********************************************************************)
+CFLAGS += -DAS_DEVELOPMENT
+endif
+
 #Application area id
 CFLAGS += -DAPP_AREA_ID=$(app_specific_area_id)
 
@@ -74,6 +82,14 @@ SRCS += $(SRCS_PATH)as_ble.c
 
 #ASAFE ble bare-metal advertiser (Wirepas stack must be stopped)
 SRCS += $(SRCS_PATH)as_bleBareMetal.c
+
+#ASAFE Entry/Exit - door advert on anchors, door scanning on tags (see claude/specEntryExit.md)
+ifeq ($(AS_RTLS_ROLE),anchor)
+SRCS += $(SRCS_PATH)asBLEAdvertiser.c
+endif
+ifeq ($(AS_RTLS_ROLE),tag)
+SRCS += $(SRCS_PATH)asBLEScanner.c
+endif
 
 #APP_LIS3DH - Accelerometer
 ifeq ($(APP_LIS3DH),yes)

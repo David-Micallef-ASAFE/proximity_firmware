@@ -44,6 +44,9 @@ TAG will have 0xXXXXYYYY where XXXX refers to the application (e.g. Proximity) a
 */
 
 #define AS_PROXIMITY_RECORD_TAG 0x00010000
+/* Separate record so that adding entry/exit settings does not change the size of the proximity record
+   (a size mismatch reloads all proximity defaults) */
+#define AS_ENTRY_EXIT_RECORD_TAG 0x00010001
 
 extern asProximitySettings_t asProximitySettings;
 
@@ -86,6 +89,10 @@ void asStorageInit()
         asProvisioningLoadKeys(settings);
         settings->heartbeatPeriodSeconds = DEFAULT_HEARTBEAT_PERIOD_SECONDS;
         // settings->mode = DEFAULT_MODE;
+#ifdef AS_DEVELOPMENT
+        // Development builds always start in RUN (they are only used with a full erase + flash)
+        settings->mode = AS_MODE_RUN;
+#else
         switch (ASAFE_DEVICE_TYPE)
         {
         case DEVICE_TYPE_ASAFE_ANCHOR_HR:
@@ -97,6 +104,7 @@ void asStorageInit()
             settings->mode = AS_MODE_RUN;
             break;
         }
+#endif
         // Due to the OTAP update we will make this dynamic based on device type.
         settings->deviceManagementEnabled = true;
         settings->startInManufacturing = false;
@@ -170,4 +178,25 @@ void asStorageWriteProximitySettings()
     {
         LOG(LVL_INFO, "SecureStorage write succeeded\n");
     }
+}
+
+/*Entry/Exit settings - stored in their own record, layout owned by the entry/exit module*/
+bool asStorageReadEntryExitSettings(void *data, size_t len)
+{
+    size_t readLen = len;
+    if (App_SecureStorage_read(APP_PERSISTENT_MEMORY_AREA_ID, AS_ENTRY_EXIT_RECORD_TAG, (uint8_t *)data, &readLen) != APP_SECURE_STORAGE_RES_OK)
+    {
+        return false;
+    }
+    return (readLen == len);
+}
+
+bool asStorageWriteEntryExitSettings(const void *data, size_t len)
+{
+    if (App_SecureStorage_write(APP_PERSISTENT_MEMORY_AREA_ID, AS_ENTRY_EXIT_RECORD_TAG, (const uint8_t *)data, len, asProximityRecord.flags) != APP_SECURE_STORAGE_RES_OK)
+    {
+        LOG(LVL_ERROR, "Entry/Exit settings write failed");
+        return false;
+    }
+    return true;
 }

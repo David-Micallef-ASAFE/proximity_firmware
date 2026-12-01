@@ -6,7 +6,7 @@ TARGET_BOARDS := pca10040 asMBT02 asE9 asC10 asK4W asC3W asJIG asAnchorHR asAsse
 
 # If this section is removed, node has to be configured in
 # a different way
-default_network_address ?= 11259375
+default_network_address ?= 10
 default_network_channel ?= 37
 # For running this application with network encryption, the following key definitions may be uncommented and
 # filled with random data (exactly 16 bytes each). Also `allow_insecure_key_injection` needs to be set
@@ -18,6 +18,16 @@ default_network_channel ?= 37
 default_network_cipher_key ?= 0xaa,0xbb,0xaa,0xbb,0xaa,0xbb,0xaa,0xbb,0xaa,0xbb,0xaa,0xbb,0xaa,0xbb,0xaa,0xbb
 default_network_authen_key ?= 0xcc,0xdd,0xcc,0xdd,0xcc,0xdd,0xcc,0xdd,0xcc,0xdd,0xcc,0xdd,0xcc,0xdd,0xcc,0xdd
 allow_insecure_key_injection=yes
+
+#
+# Development build
+#
+# DEVELOPMENT=yes skips provisioning: on boot the node is configured from the default_network_* settings above
+# (node address = unique chip address) and starts directly in AS_MODE_RUN.
+# Only intended for a full erase + flash (settings are only applied when the node/storage is blank), never for OTAP.
+# Can be overridden on the command line: make ... DEVELOPMENT=yes
+# DEVELOPMENT ?= no
+DEVELOPMENT=yes
 
 #
 # App specific configuration
@@ -33,11 +43,14 @@ HAL_VOLTAGE=yes
 SHARED_DATA=yes
 
 #Printing and Debugging
-APP_PRINTING=no
+APP_PRINTING=yes
 
 # Use App Scheduler and configure it
 APP_SCHEDULER=yes
-APP_SCHEDULER_TASKS=10
+APP_SCHEDULER_TASKS=12
+
+# Extra Stack State callbacks used by the app: as_proximity (SR scan end) and asBLEScanner (Wirepas scan start/stop)
+STACK_STATE_CBS=2
 
 # Enable Local Provisioning library
 LOCAL_PROVISIONING=yes
@@ -106,9 +119,10 @@ endif
 #1.0.1.2 - Used as a version to test OTAP.  This version is flashed to the device and 1.3 is then the OTAPed version.
 #1.0.1.3 - Used internally for testing and development.
 #1.0.1.4 - Release version for ASAFE.  Manufactured Devices and OTAPed devices (KKM and MINEW) received this version in Nov 2026
+#1.0.1.5 - Entry/Exit detection: door anchor BLE advert (asBLEAdvertiser) and tag proximity reports + entry/exit heartbeat (asBLEScanner). See claude/specEntryExit.md
 
 # App version
 app_major=1
 app_minor=0
 app_maintenance=1
-app_development=4
+app_development=5

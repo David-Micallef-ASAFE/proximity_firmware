@@ -56,6 +56,13 @@
 
 #include "as_types.h"
 
+#ifdef AS_RTLS_ROLE_TAG
+#include "asBLEScanner.h"
+#endif
+#ifdef AS_RTLS_ROLE_ANCHOR
+#include "asBLEAdvertiser.h"
+#endif
+
 #ifdef APP_BUTTON
 #include "button.h"
 #endif
@@ -76,53 +83,6 @@ app_global_functions_t *global_functions;
 
 /*Settings*/
 extern asProximitySettings_t asProximitySettings;
-
-#define PROVISIONING_UID (0X2A89C376)
-const uint8_t provisionKeySwap[] = {
-    0x77, 0x4b, 0x30, 0x78, 0xe7, 0xb7, 0x14, 0x21,
-    0xd9, 0xeb, 0xdc, 0x5f, 0xe4, 0x0f, 0xfc, 0xfe,
-    0x74, 0x31, 0x6b, 0xf1, 0x9e, 0x3b, 0x49, 0x9a,
-    0xc6, 0x18, 0xfe, 0x9a, 0xbd, 0x69, 0x09, 0x95};
-
-/*
-In this function we will:
-1) Adjust provisioning keys to Production ones
-2) Switch to Inventory Mode
-3) Unprovision (This triggers a reset)
-*/
-static void unProvisionPrepareForProduction()
-{
-    switch (ASAFE_DEVICE_TYPE)
-    {
-    case DEVICE_TYPE_ASAFE_JIG:
-    case DEVICE_TYPE_ASAFE_ANCHOR_HR:
-    case DEVICE_TYPE_ASAFE_ASSET_TAG_HR_WITH_RETRIEVAL:
-    case DEVICE_TYPE_ASAFE_ASSET_TAG_SR_LARGE:
-        // We do not unprovision the anchor as it is already provisioned
-        return;
-    default:
-        break;
-    }
-    // Our first check is to see if we still have the production PK keys
-    if (asProximitySettings.pskId == 0x35B3F081 && Local_provisioning_is_provisioned()) // We do not use a define here as it might get overwritten
-    {
-        LOG(LVL_INFO, "Applying unprovision to factory");
-        // If we are here it means we need to apply changes
-        // Update provisioning keys
-        asProximitySettings.pskId = PROVISIONING_UID;
-        memcpy(asProximitySettings.pskKey, provisionKeySwap, 32);
-        // Switch to inventory
-        asProximitySettings.mode = AS_MODE_INVENTORY;
-        lib_settings->resetAll();
-        // Reinit the settings;
-        lib_settings->setNodeRole(APP_LIB_SETTINGS_ROLE_SUBNODE_LE);
-        asStorageWriteProximitySettings();
-        // Done
-        return;
-    }
-    // We do nothing
-    return;
-}
 
 /*
  * Put the hardware into its lowest power state while keeping the NFCT field detect interrupt alive.
@@ -171,6 +131,18 @@ static void logResetReason()
     NRF_POWER->RESETREAS = reason;
 }
 
+/*
+ * Development only: the node is configured with configureNodeFromBuildParameters() (util/node_configuration.h) from the
+ * default_network_* settings in config.mk instead of provisioning. configureNode only writes settings that are not yet
+ * set, so this is only effective after a full erase. Node address is the unique address derived from the chip id.
+ * Without both keys the node is never considered provisioned (Local_provisioning_is_provisioned) so they are required.
+ */
+#ifdef AS_DEVELOPMENT
+#if !defined(NETWORK_ADDRESS) || !defined(NETWORK_CHANNEL) || !defined(NET_AUTHEN_KEY) || !defined(NET_CIPHER_KEY)
+#error "DEVELOPMENT=yes requires default_network_address/channel/cipher_key/authen_key in config.mk"
+#endif
+#endif
+
 /**  Time spent in low power before provisioning (and the stack) is started on an unprovisioned node. */
 #define PROVISIONING_START_DELAY_S (60)
 
@@ -210,13 +182,17 @@ void App_init(const app_global_functions_t *functions)
 
     App_Setup();
 
-    /*This is only during development as in production we use provisioning*/
-    // if (configureNodeFromBuildParameters() != APP_RES_OK)
-    // {
-    //     // Could not configure the node
-    //     // It should not happen except if one of the config value is invalid
-    //     return;
-    // }
+#ifdef AS_DEVELOPMENT
+    /*Development builds skip provisioning and use the default_network_* settings from config.mk*/
+    LOG(LVL_WARNING, "DEVELOPMENT build - provisioning skipped (net 0x%06x ch %d)", NETWORK_ADDRESS, NETWORK_CHANNEL);
+    if (configureNodeFromBuildParameters() != APP_RES_OK)
+    {
+        // Could not configure the node
+        // It should not happen except if one of the config value is invalid
+        LOG(LVL_ERROR, "Node configuration from build parameters failed");
+        return;
+    }
+#endif
 
     /*Used to access the global functions*/
     global_functions = (app_global_functions_t *)functions;
@@ -276,9 +252,6 @@ void App_init(const app_global_functions_t *functions)
 
     LOG(LVL_INFO, "Battery %d mV", asBatteryGetMv());
 
-    // We place this here to ensure that we do not have the stack started
-    unProvisionPrepareForProduction();
-
     /*Its important that at this stage both the button and the NFC are working to enable the device to be switched between modes*/
     if (asProximitySettings.mode == AS_MODE_INVENTORY)
     {
@@ -293,7 +266,8 @@ void App_init(const app_global_functions_t *functions)
     if (Local_provisioning_is_provisioned())
     {
 
-        /*Start provisioning system only on devices that require it*/
+#ifndef AS_DEVELOPMENT
+        /*Start provisioning system only on devices that require it (not used in development builds)*/
         switch (ASAFE_DEVICE_TYPE)
         {
         case DEVICE_TYPE_ASAFE_JIG:
@@ -304,6 +278,7 @@ void App_init(const app_global_functions_t *functions)
         default:
             break;
         }
+#endif
 
         /*Initialize the Random Seed*/
         lib_settings->getNodeAddress(&nodeSerialNumber);
@@ -318,6 +293,14 @@ void App_init(const app_global_functions_t *functions)
 
         // Start the proximity application
         asProximityInit();
+
+        // Entry/Exit (claude/specEntryExit.md). Inactive until enabled remotely.
+#ifdef AS_RTLS_ROLE_TAG
+        asBLEScannerInit();
+#endif
+#ifdef AS_RTLS_ROLE_ANCHOR
+        asBLEAdvertiserInit();
+#endif
 
         // Enable Motion for a tag only
 #ifdef AS_RTLS_ROLE_TAG

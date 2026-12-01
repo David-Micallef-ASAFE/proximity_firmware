@@ -25,6 +25,12 @@
 #include "as_provisioning.h"
 #include "as_wirepas.h"
 #include "as_buzzer.h"
+#ifdef AS_RTLS_ROLE_TAG
+#include "asBLEScanner.h"
+#endif
+#ifdef AS_RTLS_ROLE_ANCHOR
+#include "asBLEAdvertiser.h"
+#endif
 
 #define DEBUG_LOG_MODULE_NAME "AS PROTOCOL"
 #define DEBUG_LOG_MAX_LEVEL LVL_INFO
@@ -373,6 +379,33 @@ static asProtoStatus_e writeDeviceManagementEnabled(const asProtoValue_t *value)
     return AS_PROTO_STATUS_OK;
 }
 
+/* Entry/Exit keys owned by the other role (tag keys on an anchor, anchor key on a tag) */
+static asProtoStatus_e readUnsupported(asProtoValue_t *value)
+{
+    (void)value;
+    return AS_PROTO_STATUS_UNSUPPORTED_OP;
+}
+
+static asProtoStatus_e writeUnsupported(const asProtoValue_t *value)
+{
+    (void)value;
+    return AS_PROTO_STATUS_UNSUPPORTED_OP;
+}
+
+/* Keys 19..27 - Entry/Exit tag settings (asBLEScanner) */
+#ifdef AS_RTLS_ROLE_TAG
+#define EE_TAG_RW(name) asBLEScannerRead##name, asBLEScannerWrite##name
+#else
+#define EE_TAG_RW(name) readUnsupported, writeUnsupported
+#endif
+
+/* Key 28 - Entry/Exit door advert (asBLEAdvertiser) */
+#ifdef AS_RTLS_ROLE_ANCHOR
+#define EE_ANCHOR_RW(name) asBLEAdvertiserRead##name, asBLEAdvertiserWrite##name
+#else
+#define EE_ANCHOR_RW(name) readUnsupported, writeUnsupported
+#endif
+
 /******************************************************************************
  * Key Database (§6). A NULL read callback makes a key write-only.
  *****************************************************************************/
@@ -396,6 +429,16 @@ static const asProtoKeyInfo_t asProtoKeyTable[] = {
     {AS_PROTO_KEY_PING, AS_PROTO_TYPE_NULL, 0, 0, NULL, writePing, NULL, "Ping"},
     {AS_PROTO_KEY_UWB_OPERATION_ENABLED, AS_PROTO_TYPE_BOOL, 0, 0, readUwbOperationEnabled, writeUwbOperationEnabled, NULL, "UWB Operation Enabled"},
     {AS_PROTO_KEY_DEVICE_MANAGEMENT_ENABLED, AS_PROTO_TYPE_BOOL, 0, 0, readDeviceManagementEnabled, writeDeviceManagementEnabled, NULL, "Device Management Enabled"},
+    {AS_PROTO_KEY_EE_ENABLED, AS_PROTO_TYPE_BOOL, 0, 0, EE_TAG_RW(EntryExitEnabled), NULL, "Entry/Exit Enabled"},
+    {AS_PROTO_KEY_EE_HEARTBEAT_PERIOD, AS_PROTO_TYPE_UINT, 10, 3600, EE_TAG_RW(HeartbeatPeriod), NULL, "Entry/Exit Heartbeat Period"},
+    {AS_PROTO_KEY_EE_PROX_ENTER_RSSI, AS_PROTO_TYPE_UINT, 20, 100, EE_TAG_RW(EnterRssi), NULL, "Proximity Enter RSSI"},
+    {AS_PROTO_KEY_EE_PROX_LEAVE_HYSTERESIS, AS_PROTO_TYPE_UINT, 0, 30, EE_TAG_RW(LeaveHysteresis), NULL, "Proximity Leave Hysteresis"},
+    {AS_PROTO_KEY_EE_PROX_LEAVE_WINDOWS, AS_PROTO_TYPE_UINT, 1, 30, EE_TAG_RW(LeaveWindows), NULL, "Proximity Leave Windows"},
+    {AS_PROTO_KEY_EE_PROX_REPORT_PERIOD, AS_PROTO_TYPE_UINT, 10, 300, EE_TAG_RW(ReportPeriod), NULL, "Proximity Report Period"},
+    {AS_PROTO_KEY_EE_NEXT_HOP_TIMEOUT, AS_PROTO_TYPE_UINT, 2, 60, EE_TAG_RW(NextHopTimeout), NULL, "Next Hop Timeout"},
+    {AS_PROTO_KEY_EE_CONN_CHANGE_SCAN_TIME, AS_PROTO_TYPE_UINT, 0, 60, EE_TAG_RW(ConnChangeScanTime), NULL, "Connection Change Scan Time"},
+    {AS_PROTO_KEY_EE_FAST_RECONNECT_ENABLED, AS_PROTO_TYPE_BOOL, 0, 0, EE_TAG_RW(FastReconnectEnabled), NULL, "Fast Reconnect Enabled"},
+    {AS_PROTO_KEY_EE_DOOR_ADVERT_ENABLED, AS_PROTO_TYPE_BOOL, 0, 0, EE_ANCHOR_RW(DoorAdvertEnabled), NULL, "Door Advert Enabled"},
 };
 
 static const uint8_t asProtoKeyTableSize = sizeof(asProtoKeyTable) / sizeof(asProtoKeyTable[0]);
