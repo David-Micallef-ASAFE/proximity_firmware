@@ -172,14 +172,17 @@ static void enableUWBInterrupt()
 //     *rssi = (uint8_t)rssiByte;
 // }
 
-static int dw3000_read_rssi(uint8_t prf, int16_t *rssi_dbm, int16_t *fp_dbm)
+/*
+ * Received signal level (RSL / "RSSI") and first path signal level (FSL) from the Ipatov CIR diagnostics.
+ * DW3000 User Manual 4.7.1 / 4.7.2 (same maths as drivers/uwb/deca_rsl.c):
+ *   RSL = 10*log10(C * 2^21 / N^2) + 6*D - A
+ *   FSL = 10*log10((F1^2 + F2^2 + F3^2) / N^2) + 6*D - A,  F1..F3 carry 2 fractional bits (divide by 4)
+ * The 2^21 factor applies to C only, and is correct for the DW3000 C0 (DWT_DW3000_DEV_ID).
+ */
+static int dw3000_read_rssi(const dwt_rxdiag_t *diag, uint8_t prf, uint8_t dgcDecision, int16_t *rssi_dbm, int16_t *fp_dbm)
 {
-    dwt_rxdiag_t diag;
-    dwt_readdiagnostics(&diag);
-
-    const float C = (float)diag.ipatovPower;
-    const float N = (float)diag.ipatovAccumCount;
-    const uint8_t D = dwt_get_dgcdecision();
+    const float C = (float)diag->ipatovPower;
+    const float N = (float)diag->ipatovAccumCount;
     const float A = (prf == DWT_PRF_16M) ? DW3000_A_PRF16 : DW3000_A_PRF64;
 
     if (C <= 0.0f || N <= 0.0f)
@@ -193,19 +196,19 @@ static int dw3000_read_rssi(uint8_t prf, int16_t *rssi_dbm, int16_t *fp_dbm)
     const float two21 = 2097152.0f; /* 2^21 */
     const float n2 = N * N;
 
-    float rssi = 10.0f * log10f((C * two21) / n2) + 6.0f * D - A;
+    float rssi = 10.0f * log10f((C * two21) / n2) + 6.0f * dgcDecision - A;
     *rssi_dbm = (int16_t)lroundf(rssi);
 
     if (fp_dbm)
     {
-        const float f1 = (float)diag.ipatovF1;
-        const float f2 = (float)diag.ipatovF2;
-        const float f3 = (float)diag.ipatovF3;
+        const float f1 = (float)diag->ipatovF1 / 4.0f;
+        const float f2 = (float)diag->ipatovF2 / 4.0f;
+        const float f3 = (float)diag->ipatovF3 / 4.0f;
         const float fp_sum = f1 * f1 + f2 * f2 + f3 * f3;
 
         if (fp_sum > 0.0f)
         {
-            float fp = 10.0f * log10f((fp_sum * two21) / n2) + 6.0f * D - A;
+            float fp = 10.0f * log10f(fp_sum / n2) + 6.0f * dgcDecision - A;
             *fp_dbm = (int16_t)lroundf(fp);
         }
         else
@@ -214,8 +217,73 @@ static int dw3000_read_rssi(uint8_t prf, int16_t *rssi_dbm, int16_t *fp_dbm)
         }
     }
 
-    LOG(LVL_INFO, "CL RSSI %d %d", *rssi_dbm, *fp_dbm);
     return 0;
+}
+
+/*
+ * Line-of-sight estimate from the Ipatov CIR diagnostics (Qorvo APS006 Part 3, NLOS identification).
+ * Two independent indicators are combined and the worse one is used:
+ *
+ *  1. Power difference  dP = RSL - FSL (dB). In LOS most of the energy is in the first path.
+ *       dP <= 6 dB  -> LOS,  dP >= 10 dB -> NLOS,  linear in between.
+ *  2. Path index difference  dI = peak path index - first path index (CIR taps, ~1 ns each).
+ *     In LOS the first path is (close to) the strongest path.
+ *       dI <= 3.3 -> LOS,  dI >= 6.0 -> NLOS,  in between pNLOS = 0.39178 * dI - 1.31719 (Qorvo NLOS example).
+ *
+ * Encoded to uint8_t:
+ *   0          = not available (diagnostics invalid)
+ *   1 .. 255   = 1 + round(254 * pLOS),  i.e. 1 = certainly NLOS, 255 = certainly LOS
+ */
+#define LOS_PWR_DIFF_LOS_DB 6.0f
+#define LOS_PWR_DIFF_NLOS_DB 10.0f
+#define LOS_IDX_DIFF_LOS 3.3f
+#define LOS_IDX_DIFF_NLOS 6.0f
+#define LOS_IDX_PR_A 0.39178f
+#define LOS_IDX_PR_B 1.31719f
+#define LOS_QUALITY_NOT_AVAILABLE 0
+
+static float clampUnit(float v)
+{
+    return (v < 0.0f) ? 0.0f : ((v > 1.0f) ? 1.0f : v);
+}
+
+static uint8_t dw3000_read_los(const dwt_rxdiag_t *diag, int16_t rssi_dbm, int16_t fp_dbm)
+{
+    float prNlosPwr, prNlosIdx, prNlos;
+
+    if (rssi_dbm == DW3000_RSSI_INVALID || fp_dbm == DW3000_RSSI_INVALID)
+    {
+        return LOS_QUALITY_NOT_AVAILABLE;
+    }
+
+    /* 1. Power difference */
+    const float pwrDiff = (float)(rssi_dbm - fp_dbm);
+    prNlosPwr = clampUnit((pwrDiff - LOS_PWR_DIFF_LOS_DB) / (LOS_PWR_DIFF_NLOS_DB - LOS_PWR_DIFF_LOS_DB));
+
+    /* 2. Path index difference. Peak index: ipatovPeak[30:21] (integer taps). First path index: 10.6 fixed point. */
+    const float peakIdx = (float)((diag->ipatovPeak >> 21) & 0x3FF);
+    const float fpIdx = (float)diag->ipatovFpIndex / 64.0f;
+    const float idxDiff = peakIdx - fpIdx;
+
+    if (idxDiff <= LOS_IDX_DIFF_LOS)
+    {
+        prNlosIdx = 0.0f;
+    }
+    else if (idxDiff >= LOS_IDX_DIFF_NLOS)
+    {
+        prNlosIdx = 1.0f;
+    }
+    else
+    {
+        prNlosIdx = clampUnit(LOS_IDX_PR_A * idxDiff - LOS_IDX_PR_B);
+    }
+
+    prNlos = (prNlosPwr > prNlosIdx) ? prNlosPwr : prNlosIdx;
+
+    uint8_t losQuality = (uint8_t)(1 + lroundf(254.0f * (1.0f - prNlos)));
+
+    LOG(LVL_INFO, "CL RSSI %d FP %d dP %d dI %d LOS %u", rssi_dbm, fp_dbm, (int)lroundf(pwrDiff), (int)lroundf(idxDiff), losQuality);
+    return losQuality;
 }
 
 /*Callbacks*/
@@ -235,7 +303,7 @@ void tx_conf_cb(const dwt_cb_data_t *cb_data)
         rangingSlotRSS(0, dwt_readtxtimestamplo32(), 0, 0, 0);
         break;
     case UWB_FUNCTION_CODE_RSE:
-        rangingSlotRSE(dwt_readtxtimestamplo32());
+        rangingSlotRSE(dwt_readtxtimestamplo32(), 0); // TX: no LOS information
         break;
     default:
         break;
@@ -271,7 +339,9 @@ void rx_ok_cb(const dwt_cb_data_t *cb_data)
     // dwt_rxdiag_t diagnostics;
     uint32_t *nextRSUs;
     uint8_t rssi; //, confidenceScore;
+    uint8_t losQuality;
     int16_t rssi_c, fp_c;
+    dwt_rxdiag_t diag;
     uint32_t *uwbTimestamp; //, *uwbTimestampHigh;
     uint8_t timestampBuffer[5];
 
@@ -297,8 +367,11 @@ void rx_ok_cb(const dwt_cb_data_t *cb_data)
         {
             LOG(LVL_INFO, "RX OK %d %d", *srcAddress, uwbRXMessageBuffer[UWB_MSG_IDX_DETECTED_NBOR_ANCHORS]);
 
-            dw3000_read_rssi(DWT_PRF_64M, &rssi_c, &fp_c);
+            // Read the CIR diagnostics once and derive both RSSI and LOS quality from them
+            dwt_readdiagnostics(&diag);
+            dw3000_read_rssi(&diag, DWT_PRF_64M, dwt_get_dgcdecision(), &rssi_c, &fp_c);
             rssi = rssi_c + 120;
+            losQuality = dw3000_read_los(&diag, rssi_c, fp_c);
 
             // Get the next RS info
             // We need to calculate, the timer tick that started this current operation
@@ -308,12 +381,12 @@ void rx_ok_cb(const dwt_cb_data_t *cb_data)
             switch (uwbRXMessageBuffer[UWB_MSG_IDX_FUNCTION_CODE])
             {
             case UWB_FUNCTION_CODE_RST: // Expected to be received during a ranging
-                rangingAddAnchor(*srcAddress, *uwbTimestamp, rssi, 0);
+                rangingAddAnchor(*srcAddress, *uwbTimestamp, rssi, losQuality);
                 // LOG(LVL_INFO, "RST");
                 break;
             case UWB_FUNCTION_CODE_RSS:
 #ifdef AS_RTLS_ROLE_TAG
-                rangingSlotRSS(*srcAddress, *uwbTimestamp, uwbRXMessageBuffer[UWB_MSG_IDX_SEQUENCE], rssi, 0);
+                rangingSlotRSS(*srcAddress, *uwbTimestamp, uwbRXMessageBuffer[UWB_MSG_IDX_SEQUENCE], rssi, losQuality);
                 LOG(LVL_INFO, "RSS %u", *uwbTimestamp);
 #endif
 #ifdef AS_RTLS_ROLE_ANCHOR
@@ -323,7 +396,7 @@ void rx_ok_cb(const dwt_cb_data_t *cb_data)
                 break;
             case UWB_FUNCTION_CODE_RSE:
 #ifdef AS_RTLS_ROLE_TAG
-                rangingSlotRSE(*uwbTimestamp);
+                rangingSlotRSE(*uwbTimestamp, losQuality);
                 LOG(LVL_INFO, "RSE %u", *nextRSUs);
                 uwbDisableRX(); // Since we do not need any further
 #endif

@@ -169,10 +169,25 @@ void rangingSlotRSS(uint32_t address, uint32_t rss, uint8_t sequence, uint8_t rs
 #endif
 }
 
-void rangingSlotRSE(uint32_t rse)
+void rangingSlotRSE(uint32_t rse, uint8_t losQuality)
 {
     commsReceived = true;
     rangingSlot.rse = rse;
+#ifdef AS_RTLS_ROLE_TAG
+    // The RSE comes from the serving anchor, which is anchors[0] (added on RSS). The header has no room
+    // for a separate RSE LOS byte without changing the wire format, so anchors[0].losQuality holds the
+    // worse of the RSS and RSE estimates (0 = not available, 1 = NLOS ... 255 = LOS).
+    if (rssReceived && rangingSlot.anchorIdx > 0 && losQuality != 0)
+    {
+        uint8_t current = rangingSlot.anchors[0].losQuality;
+        if (current == 0 || losQuality < current)
+        {
+            rangingSlot.anchors[0].losQuality = losQuality;
+        }
+    }
+#else
+    (void)losQuality;
+#endif
 }
 
 void rangingInit()

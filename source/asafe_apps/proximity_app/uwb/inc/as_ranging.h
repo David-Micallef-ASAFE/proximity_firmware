@@ -18,7 +18,7 @@ uint8_t rangingSlotSequence();
 uint32_t rangingSlotReady();
 void rangingAddAnchor(uint32_t address, uint32_t rst, uint8_t rssi, uint8_t losQuality);
 void rangingSlotRSS(uint32_t address, uint32_t rss, uint8_t sequence, uint8_t rssi, uint8_t losQuality);
-void rangingSlotRSE(uint32_t rse);
+void rangingSlotRSE(uint32_t rse, uint8_t losQuality);
 void rangingStart(bool motionCondition);
 bool rangingCommsReceived();
 
