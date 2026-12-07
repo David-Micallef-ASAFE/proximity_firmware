@@ -81,6 +81,8 @@ static uint32_t asStatusTask()
         case DEVICE_TYPE_MINEW_E9:
         case DEVICE_TYPE_KKM_K4W:
         case DEVICE_TYPE_KKM_C3W:
+        case DEVICE_TYPE_ASAFE_ASSET_TAG_HR_WITH_RETRIEVAL:
+        case DEVICE_TYPE_ASAFE_ASSET_TAG_SR_LARGE:
             statusMessage.deviceRole = DEVICE_ROLE_TAG;
             break;
         case DEVICE_TYPE_ASAFE_JIG:

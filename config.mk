@@ -19,8 +19,8 @@ app_name=proximity_app
 # target_board=asK4W
 # target_board=asC3W
 # target_board=asJIG
-target_board=asAnchorHR
-# target_board=asAssetTagHRWithRetrieval
+# target_board=asAnchorHR
+target_board=asAssetTagHRWithRetrieval
 # target_board=asAssetTagSRLarge
 
 

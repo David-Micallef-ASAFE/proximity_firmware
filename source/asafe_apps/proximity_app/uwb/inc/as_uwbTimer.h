@@ -186,4 +186,20 @@ void asUWBTimerRequestMotionScan();
 void asUWBTimerRequestStationaryScan();
 void asUWBTimerInidicateCollisionDetected();
 
+#ifdef AS_RTLS_ROLE_TAG
+#include "as_protocol.h"
+/* Protocol handlers - key 29 Serving Anchor Hopping */
+asProtoStatus_e asUWBTimerReadServingAnchorHopping(asProtoValue_t *value);
+asProtoStatus_e asUWBTimerWriteServingAnchorHopping(const asProtoValue_t *value);
+/* Keys 30 - 33 Stationary ranging sessions */
+asProtoStatus_e asUWBTimerReadStationaryAttempts(asProtoValue_t *value);
+asProtoStatus_e asUWBTimerWriteStationaryAttempts(const asProtoValue_t *value);
+asProtoStatus_e asUWBTimerReadGoodScanMinAnchors(asProtoValue_t *value);
+asProtoStatus_e asUWBTimerWriteGoodScanMinAnchors(const asProtoValue_t *value);
+asProtoStatus_e asUWBTimerReadGoodScanMinLos(asProtoValue_t *value);
+asProtoStatus_e asUWBTimerWriteGoodScanMinLos(const asProtoValue_t *value);
+asProtoStatus_e asUWBTimerReadStationaryRetryPeriod(asProtoValue_t *value);
+asProtoStatus_e asUWBTimerWriteStationaryRetryPeriod(const asProtoValue_t *value);
+#endif
+
 #endif /* __AS_UWB_TIMER_H_ */

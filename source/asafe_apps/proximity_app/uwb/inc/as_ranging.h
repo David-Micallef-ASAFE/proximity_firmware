@@ -13,7 +13,18 @@
 
 #include "api.h"
 
+/* Quality summary of the ranging slot in progress (tag). Read with rangingEvaluate() before rangingSlotReady(). */
+typedef struct
+{
+    bool rssReceived;           // RSS from the serving anchor received
+    bool rseReceived;           // RSE from the serving anchor received
+    uint8_t servingLos;         // losQuality of the serving anchor link (0 = not available)
+    uint8_t nborAnchors;        // Neighbour anchors heard (RST), serving anchor excluded
+    uint8_t nborAnchorsGoodLos; // Of those, with losQuality >= minLos or not available
+} rangingQuality_t;
+
 void rangingInit();
+void rangingEvaluate(uint8_t minLos, rangingQuality_t *quality);
 uint8_t rangingSlotSequence();
 uint32_t rangingSlotReady();
 void rangingAddAnchor(uint32_t address, uint32_t rst, uint8_t rssi, uint8_t losQuality);

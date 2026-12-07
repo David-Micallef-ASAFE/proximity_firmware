@@ -27,7 +27,7 @@ allow_insecure_key_injection=yes
 # Only intended for a full erase + flash (settings are only applied when the node/storage is blank), never for OTAP.
 # Can be overridden on the command line: make ... DEVELOPMENT=yes
 # DEVELOPMENT ?= no
-DEVELOPMENT=yes
+DEVELOPMENT=no
 
 #
 # App specific configuration
@@ -43,7 +43,7 @@ HAL_VOLTAGE=yes
 SHARED_DATA=yes
 
 #Printing and Debugging
-APP_PRINTING=yes
+APP_PRINTING=no
 
 # Use App Scheduler and configure it
 APP_SCHEDULER=yes
@@ -120,9 +120,11 @@ endif
 #1.0.1.3 - Used internally for testing and development.
 #1.0.1.4 - Release version for ASAFE.  Manufactured Devices and OTAPed devices (KKM and MINEW) received this version in Nov 2026
 #1.0.1.5 - Entry/Exit detection: door anchor BLE advert (asBLEAdvertiser) and tag proximity reports + entry/exit heartbeat (asBLEScanner). See claude/specEntryExit.md
+#		 - ServingAnchor hopping to allow for calibration of the anchor network.  See claude/specServingAnchor.md
+#1.0.1.6 - Added support for LOS metric.
 
 # App version
 app_major=1
 app_minor=0
 app_maintenance=1
-app_development=5
+app_development=6

@@ -28,4 +28,9 @@ void asStorageWriteProximitySettings();
 bool asStorageReadEntryExitSettings(void *data, size_t len);
 bool asStorageWriteEntryExitSettings(const void *data, size_t len);
 
+/* UWB settings record (AS_UWB_RECORD_TAG). The UWB timer module defines the layout.
+   Read returns false if the record is missing or not exactly len bytes. */
+bool asStorageReadUwbSettings(void *data, size_t len);
+bool asStorageWriteUwbSettings(const void *data, size_t len);
+
 #endif /* __AS_STORAGE_H_ */

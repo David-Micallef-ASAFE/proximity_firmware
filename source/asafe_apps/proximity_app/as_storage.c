@@ -47,6 +47,8 @@ TAG will have 0xXXXXYYYY where XXXX refers to the application (e.g. Proximity) a
 /* Separate record so that adding entry/exit settings does not change the size of the proximity record
    (a size mismatch reloads all proximity defaults) */
 #define AS_ENTRY_EXIT_RECORD_TAG 0x00010001
+/* UWB settings (e.g. serving anchor hopping), separate record for the same reason */
+#define AS_UWB_RECORD_TAG 0x00010002
 
 extern asProximitySettings_t asProximitySettings;
 
@@ -196,6 +198,27 @@ bool asStorageWriteEntryExitSettings(const void *data, size_t len)
     if (App_SecureStorage_write(APP_PERSISTENT_MEMORY_AREA_ID, AS_ENTRY_EXIT_RECORD_TAG, (const uint8_t *)data, len, asProximityRecord.flags) != APP_SECURE_STORAGE_RES_OK)
     {
         LOG(LVL_ERROR, "Entry/Exit settings write failed");
+        return false;
+    }
+    return true;
+}
+
+/*UWB settings - stored in their own record, layout owned by the UWB timer module*/
+bool asStorageReadUwbSettings(void *data, size_t len)
+{
+    size_t readLen = len;
+    if (App_SecureStorage_read(APP_PERSISTENT_MEMORY_AREA_ID, AS_UWB_RECORD_TAG, (uint8_t *)data, &readLen) != APP_SECURE_STORAGE_RES_OK)
+    {
+        return false;
+    }
+    return (readLen == len);
+}
+
+bool asStorageWriteUwbSettings(const void *data, size_t len)
+{
+    if (App_SecureStorage_write(APP_PERSISTENT_MEMORY_AREA_ID, AS_UWB_RECORD_TAG, (const uint8_t *)data, len, asProximityRecord.flags) != APP_SECURE_STORAGE_RES_OK)
+    {
+        LOG(LVL_ERROR, "UWB settings write failed");
         return false;
     }
     return true;

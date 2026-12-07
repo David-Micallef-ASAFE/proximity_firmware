@@ -15,6 +15,7 @@
 #include "board.h"
 
 #include "as_uwb.h"
+#include "as_ranging.h"
 
 #include "as_wirepas.h"
 #include "random.h"
@@ -188,6 +189,33 @@ void rangingSlotRSE(uint32_t rse, uint8_t losQuality)
 #else
     (void)losQuality;
 #endif
+}
+
+/*
+ * Summarise the slot in progress. Must be called before rangingSlotReady(), which sends and clears it.
+ * On a tag anchors[0] is the serving anchor (added on RSS), anchors[1..] are the neighbours' RSTs.
+ * A losQuality of 0 (not available) is not held against the link.
+ */
+void rangingEvaluate(uint8_t minLos, rangingQuality_t *quality)
+{
+    uint8_t anchorIdx;
+    uint8_t los;
+
+    quality->rssReceived = rssReceived && rangingSlot.anchorIdx > 0;
+    quality->rseReceived = quality->rssReceived && rangingSlot.rse != 0;
+    quality->servingLos = quality->rssReceived ? rangingSlot.anchors[0].losQuality : 0;
+    quality->nborAnchors = 0;
+    quality->nborAnchorsGoodLos = 0;
+
+    for (anchorIdx = 1; anchorIdx < rangingSlot.anchorIdx; anchorIdx++)
+    {
+        quality->nborAnchors++;
+        los = rangingSlot.anchors[anchorIdx].losQuality;
+        if (los == 0 || los >= minLos)
+        {
+            quality->nborAnchorsGoodLos++;
+        }
+    }
 }
 
 void rangingInit()

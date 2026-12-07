@@ -2,8 +2,8 @@
 
 | Item     | Value                                                      |
 |----------|------------------------------------------------------------|
-| Version  | 0.1 (draft)                                                |
-| Date     | 2026-11-30                                                 |
+| Version  | 0.2 (draft)                                                |
+| Date     | 2026-12-02                                                 |
 | Based on | [`proposalEntryExit.md`](proposalEntryExit.md), all questions answered |
 
 Requirement wording: **shall** = mandatory, **should** = recommended.
@@ -227,7 +227,7 @@ The source endpoint is **not** a setting. It comes from a define chosen by devic
 | CLD-02 | Reports with the same `(tag, sequence)` within 10 minutes **shall** be treated as duplicates. Reports with the same `(tag, episode)` **shall** be merged into one episode. |
 | CLD-03 | A tag **shall** become **absent** when no entry/exit heartbeat has been generated for 3 × `eeHeartbeatPeriod` + 30 s. |
 | CLD-04 | Any uplink from an absent tag, on any endpoint, **shall** make it **present** again. |
-| CLD-05 | **Exit:** when a tag becomes absent, an exit **shall** be recorded at the time of its last heartbeat. Door = the door of the latest episode whose last sighting is ≤ 5 minutes before that heartbeat, or none. |
+| CLD-05 | **Exit:** when a tag becomes absent, an exit **shall** be recorded at the time of its last heartbeat. Door = the door of the latest episode whose last sighting is at or after (last heartbeat − 5 minutes), or none. Sightings after the last heartbeat **shall** count, because a leaving tag usually passes the door after its last heartbeat. |
 | CLD-06 | **Entry:** when an absent tag becomes present, an entry **shall** be recorded. Door = the door of an episode seen from 60 s before to 15 s after the first uplink, or none. The decision **shall** wait 15 s after the first uplink so that buffered reports can arrive. |
 | CLD-07 | A report that arrives after its entry or exit has been recorded without a door **shall** attach its door to that entry or exit. |
 | CLD-08 | If at least X % of a site's tags become absent within the same minute, or a sink or gateway of the site reports down, exits **shall not** be recorded for those tags. Instead the cloud **shall** mark an outage. X is a cloud setting. |

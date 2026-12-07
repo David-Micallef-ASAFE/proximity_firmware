@@ -137,7 +137,7 @@ Each frame holds up to **9** anchor entries. Up to **20** are collected per slot
 
 - **DW3000 time unit:** 1 tick = 1 / (128 × 499.2 MHz) ≈ **15.65 ps**, which is ≈ 4.69 mm of light travel. Only the low 32 bits are sent, so values wrap every 2³² ticks ≈ **67.2 ms**. All intervals in one slot are < 30 ms, so differences computed **modulo 2³²** are always correct.
 - **Motion word** (tag, frame 0, `anchors[0].rst`):
-  - `0` = stationary ranging.
+  - `0` = stationary ranging. A still tag can send several stationary reports in a short burst: up to key 30 attempts per session, each normally with a different serving anchor, plus retry sessions (CBOR protocol §6.4).
   - Otherwise motion ranging: `0x8000 + seconds since the tag's previous HR TIMING`. Decode as `elapsed = word − 0x8000` (uint32 arithmetic). Do not mask bit 15: the seconds are added, not ORed, so ≥ 32768 s carries into bit 16.
   - The first motion report after boot gives the uptime as `elapsed`.
 
@@ -423,6 +423,7 @@ Each neighbour gives one hyperbola with foci S and Nᵢ. A 2-D position needs **
 | Residual of a neighbour > threshold after the solve | Drop it as an outlier (NLOS), then solve again. Drop the lowest `losQuality` first ([uwb-los-quality.md](uwb-los-quality.md) §3.5). |
 | `losQuality` in the NLOS band | Exclude or down-weight that TDoA ([uwb-los-quality.md](uwb-los-quality.md) §3) |
 | `rssi` == 120 | RSSI invalid. Ignore the RSSI but keep the timing. |
+| Several stationary reports from the same tag with no motion report between them | The tag has not moved. Solve them together, pooling all TDoAs from all serving anchors with LOS weighting ([uwb-los-quality.md](uwb-los-quality.md) §3). Do not keep only the last report: retries use different serving anchors and add geometry. |
 
 #### 2.4.5 Calibration
 

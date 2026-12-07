@@ -31,6 +31,9 @@
 #ifdef AS_RTLS_ROLE_ANCHOR
 #include "asBLEAdvertiser.h"
 #endif
+#if defined(AS_RTLS_ROLE_TAG) && defined(APP_UWB)
+#include "as_uwbTimer.h"
+#endif
 
 #define DEBUG_LOG_MODULE_NAME "AS PROTOCOL"
 #define DEBUG_LOG_MAX_LEVEL LVL_INFO
@@ -406,6 +409,13 @@ static asProtoStatus_e writeUnsupported(const asProtoValue_t *value)
 #define EE_ANCHOR_RW(name) readUnsupported, writeUnsupported
 #endif
 
+/* Keys 29 - 33 - UWB tag settings (as_uwbTimer) */
+#if defined(AS_RTLS_ROLE_TAG) && defined(APP_UWB)
+#define UWB_TAG_RW(name) asUWBTimerRead##name, asUWBTimerWrite##name
+#else
+#define UWB_TAG_RW(name) readUnsupported, writeUnsupported
+#endif
+
 /******************************************************************************
  * Key Database (§6). A NULL read callback makes a key write-only.
  *****************************************************************************/
@@ -439,6 +449,11 @@ static const asProtoKeyInfo_t asProtoKeyTable[] = {
     {AS_PROTO_KEY_EE_CONN_CHANGE_SCAN_TIME, AS_PROTO_TYPE_UINT, 0, 60, EE_TAG_RW(ConnChangeScanTime), NULL, "Connection Change Scan Time"},
     {AS_PROTO_KEY_EE_FAST_RECONNECT_ENABLED, AS_PROTO_TYPE_BOOL, 0, 0, EE_TAG_RW(FastReconnectEnabled), NULL, "Fast Reconnect Enabled"},
     {AS_PROTO_KEY_EE_DOOR_ADVERT_ENABLED, AS_PROTO_TYPE_BOOL, 0, 0, EE_ANCHOR_RW(DoorAdvertEnabled), NULL, "Door Advert Enabled"},
+    {AS_PROTO_KEY_SERVING_ANCHOR_HOPPING, AS_PROTO_TYPE_BOOL, 0, 0, UWB_TAG_RW(ServingAnchorHopping), NULL, "Serving Anchor Hopping"},
+    {AS_PROTO_KEY_STATIONARY_ATTEMPTS, AS_PROTO_TYPE_UINT, 1, 10, UWB_TAG_RW(StationaryAttempts), NULL, "Stationary Ranging Attempts"},
+    {AS_PROTO_KEY_GOOD_SCAN_MIN_ANCHORS, AS_PROTO_TYPE_UINT, 1, 10, UWB_TAG_RW(GoodScanMinAnchors), NULL, "Good Scan Min Anchors"},
+    {AS_PROTO_KEY_GOOD_SCAN_MIN_LOS, AS_PROTO_TYPE_UINT, 0, 255, UWB_TAG_RW(GoodScanMinLos), NULL, "Good Scan Min LOS"},
+    {AS_PROTO_KEY_STATIONARY_RETRY_PERIOD, AS_PROTO_TYPE_UINT, 0, 3600, UWB_TAG_RW(StationaryRetryPeriod), NULL, "Stationary Retry Period"},
 };
 
 static const uint8_t asProtoKeyTableSize = sizeof(asProtoKeyTable) / sizeof(asProtoKeyTable[0]);

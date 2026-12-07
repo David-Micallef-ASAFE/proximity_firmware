@@ -36,6 +36,14 @@
 uwbNborSlot_t uwbNborSlots[UWB_NBORS_MAX];
 uint8_t nborAnchorsNumDynamic;
 
+/*
+ * Serving anchor hopping (tag, stationary scans).
+ * Addresses of the anchors already used in the current hopping round. Slots are re-created on every
+ * discovery (nborManagerAddNborThroughUWB), so the history is kept by address and not by slot index.
+ */
+static uint32_t hopHistory[UWB_NBORS_MAX];
+static uint8_t hopHistoryNum;
+
 // This function is called once at the start of the program to initialize the lastUpdateReceivedAt of the slot
 void nborManagerInit()
 {
@@ -45,6 +53,7 @@ void nborManagerInit()
         uwbNborSlots[nborSlotIdx].isFree = true;
     }
     nborAnchorsNumDynamic = 0;
+    nborManagerHopReset();
 }
 
 void nborManagerAddNborThroughUWB(uint32_t address, uint32_t nextRSUs, uint32_t processingDelay, uint8_t nborsNum, uint8_t rssi)
@@ -254,7 +263,78 @@ uwbNborSlot_t *nborManagerRequireNborRST(uint32_t timerSlot)
     return NULL;
 }
 
+bool nborManagerAnyNbor(bool (*predicate)(const uwbNborSlot_t *nbor))
+{
+    uint8_t nborSlotIdx;
+    for (nborSlotIdx = 0; nborSlotIdx < UWB_NBORS_MAX; nborSlotIdx++)
+    {
+        if (!uwbNborSlots[nborSlotIdx].isFree && predicate(&uwbNborSlots[nborSlotIdx]))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 uint8_t nborManagerGetAvailableAnchors()
 {
     return nborAnchorsNumDynamic;
+}
+
+static bool hopHistoryContains(uint32_t address)
+{
+    uint8_t idx;
+    for (idx = 0; idx < hopHistoryNum; idx++)
+    {
+        if (hopHistory[idx] == address)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void nborManagerHopReset()
+{
+    hopHistoryNum = 0;
+}
+
+/*
+ * Returns true if the nbor has not been used yet in the current hopping round.
+ * When every available nbor has been used, a new round is started.
+ */
+bool nborManagerHopIsNborDue(const uwbNborSlot_t *nbor)
+{
+    uint8_t nborSlotIdx;
+    bool roundComplete = true;
+
+    for (nborSlotIdx = 0; nborSlotIdx < UWB_NBORS_MAX; nborSlotIdx++)
+    {
+        if (!uwbNborSlots[nborSlotIdx].isFree && !hopHistoryContains(uwbNborSlots[nborSlotIdx].address))
+        {
+            roundComplete = false;
+            break;
+        }
+    }
+    if (roundComplete)
+    {
+        LOG(LVL_INFO, "Hop round complete (%d)", hopHistoryNum);
+        nborManagerHopReset();
+    }
+    return !hopHistoryContains(nbor->address);
+}
+
+/* Records that a stationary scan was started with this nbor */
+void nborManagerHopMarkUsed(const uwbNborSlot_t *nbor)
+{
+    if (hopHistoryContains(nbor->address))
+    {
+        return;
+    }
+    if (hopHistoryNum >= UWB_NBORS_MAX)
+    {
+        // Only nbors that left the list can fill it up, start a new round
+        nborManagerHopReset();
+    }
+    hopHistory[hopHistoryNum++] = nbor->address;
 }

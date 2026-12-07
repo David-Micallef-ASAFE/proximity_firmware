@@ -25,6 +25,7 @@
 #include "as_nbor.h"
 #include "as_wirepas.h"
 #include "local_provisioning.h"
+#include "as_storage.h"
 
 #define MOTION_RESCAN_SECONDS 8
 #define DISCOVERY_ATTEMPT_THRESHOLD 2
@@ -32,7 +33,6 @@
 
 #define POST_MOTION_FAST_RATE_SECONDS 30
 #define POST_MOTION_FAST_RATE_SCANS 10
-#define RANGING_ATTEMPTS 3
 
 // This will be moved to flash
 #ifndef BEACON_TRANSMIT_TICK
@@ -104,8 +104,6 @@ tagCondition_e tagCondition;
 
 #define UWB_CYCLE_TICKS (UWB_SLOT_TICKS * UWB_SLOTS_AVAILABLE)
 
-#define STATIONARY_SCAN_ATTEMPTS_MAX 3
-
 bool uwbSafeSleepActivated;
 
 bool uwbCollisionDetected;
@@ -122,12 +120,278 @@ uint8_t rangingSlotIdx;
 uint32_t lastRangingScan;
 uint32_t lastDiscoveryScan;
 
-bool flagStationaryNotSuccessful; // This is set to high when a stationary scan is not successful to re-scan
-uint8_t stationaryScanAttempts;
 
 extern asProximitySettings_t asProximitySettings;
 
+bool requestMotionScan;
+bool requestStationaryScan;
+
 static void timerAssignRangingSlot();
+
+#ifdef AS_RTLS_ROLE_TAG
+/* UWB settings - stored in AS_UWB_RECORD_TAG */
+#define UWB_SETTINGS_VERSION 2
+#define UWB_SETTINGS_V1_SIZE 2 /* version + servingAnchorHopping */
+
+#define STATIONARY_ATTEMPTS_DEFAULT 3
+#define STATIONARY_ATTEMPTS_MAX 10
+#define GOOD_SCAN_MIN_ANCHORS_DEFAULT 3
+#define GOOD_SCAN_MIN_LOS_DEFAULT 65 /* Below 65 = NLOS band, see claude/uwb-los-quality.md */
+#define STATIONARY_RETRY_PERIOD_DEFAULT_S 60
+
+/* An attempt that waits this long for its preferred serving anchor accepts any other anchor (~2.5 anchor cycles) */
+#define STATIONARY_ATTEMPT_WAIT_S 25
+
+typedef struct __attribute__((packed))
+{
+    uint8_t version;
+    uint8_t servingAnchorHopping;   /* key 29 */
+    uint8_t stationaryAttempts;     /* key 30: max ranging attempts per stationary session */
+    uint8_t goodScanMinAnchors;     /* key 31: neighbour anchors (with acceptable LOS) for a good scan */
+    uint8_t goodScanMinLos;         /* key 32: losQuality threshold, 0 = LOS not checked */
+    uint16_t stationaryRetryPeriod; /* key 33: seconds before retrying a failed session, 0 = off */
+} asUWBTimerSettings_t;
+
+static asUWBTimerSettings_t uwbSettings;
+
+static void timerSettingsDefaults(bool keepHopping)
+{
+    uint8_t hopping = keepHopping ? uwbSettings.servingAnchorHopping : false;
+    uwbSettings.version = UWB_SETTINGS_VERSION;
+    uwbSettings.servingAnchorHopping = hopping;
+    uwbSettings.stationaryAttempts = STATIONARY_ATTEMPTS_DEFAULT;
+    uwbSettings.goodScanMinAnchors = GOOD_SCAN_MIN_ANCHORS_DEFAULT;
+    uwbSettings.goodScanMinLos = GOOD_SCAN_MIN_LOS_DEFAULT;
+    uwbSettings.stationaryRetryPeriod = STATIONARY_RETRY_PERIOD_DEFAULT_S;
+}
+
+static void timerLoadSettings(void)
+{
+    if (asStorageReadUwbSettings(&uwbSettings, sizeof(uwbSettings)) && uwbSettings.version == UWB_SETTINGS_VERSION)
+    {
+        // Current record
+    }
+    else if (asStorageReadUwbSettings(&uwbSettings, UWB_SETTINGS_V1_SIZE) && uwbSettings.version == 1)
+    {
+        LOG(LVL_INFO, "Migrating UWB settings v1");
+        timerSettingsDefaults(true);
+        asStorageWriteUwbSettings(&uwbSettings, sizeof(uwbSettings));
+    }
+    else
+    {
+        LOG(LVL_INFO, "Loading default UWB settings");
+        timerSettingsDefaults(false);
+        asStorageWriteUwbSettings(&uwbSettings, sizeof(uwbSettings));
+    }
+    LOG(LVL_INFO, "UWB Hop %d Att %d MinA %d MinLOS %d Retry %d", uwbSettings.servingAnchorHopping, uwbSettings.stationaryAttempts,
+        uwbSettings.goodScanMinAnchors, uwbSettings.goodScanMinLos, uwbSettings.stationaryRetryPeriod);
+}
+
+/*
+ * Stationary sessions
+ * -------------------
+ * While moving, a bad scan cannot be repeated because the tag has already moved on. Once the tag is still,
+ * it can: every stationary request (end of motion, or the periodic stationary update) starts a session.
+ *
+ *  - An attempt only starts while the tag is not in motion, so the first stationary scan after motion
+ *    is taken once the tag has settled.
+ *  - After each attempt the slot is evaluated (rangingEvaluate). A good scan has RSS and RSE from the
+ *    serving anchor, an acceptable serving link LOS, and at least goodScanMinAnchors neighbours with
+ *    acceptable LOS. A good scan ends the session.
+ *  - Otherwise another attempt is made, up to stationaryAttempts, each with a serving anchor not yet used
+ *    in this session (different geometry and different links). Every attempt is reported, so the cloud
+ *    can fuse all of them for the same stationary position.
+ *  - If no attempt was good, a new session is scheduled after stationaryRetryPeriod, doubling after every
+ *    failed session, capped at the stationary update period. Motion cancels the session and the backoff.
+ */
+typedef enum
+{
+    STATIONARY_SESSION_IDLE,
+    STATIONARY_SESSION_ACTIVE,
+    STATIONARY_SESSION_BACKOFF,
+} stationarySessionState_e;
+
+static struct
+{
+    stationarySessionState_e state;
+    uint8_t attempts;                        // Attempts completed in this session
+    uint32_t tried[STATIONARY_ATTEMPTS_MAX]; // Serving anchors used in this session
+    uint32_t waitStart;                      // When the current attempt started waiting for a serving anchor
+    uint32_t retryAt;                        // BACKOFF: when the next session starts
+    uint32_t backoffS;                       // Delay before the next session if this one fails
+    bool attemptInProgress;                  // A stationary ranging of this session is running
+} stationarySession;
+
+static bool stationaryAnchorTried(uint32_t address)
+{
+    uint8_t idx;
+    for (idx = 0; idx < stationarySession.attempts && idx < STATIONARY_ATTEMPTS_MAX; idx++)
+    {
+        if (stationarySession.tried[idx] == address)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Retry candidates, best first: unused and able to bring enough neighbours, unused, anything */
+static bool stationaryCandidateUnusedCapable(const uwbNborSlot_t *nbor)
+{
+    return !stationaryAnchorTried(nbor->address) && nbor->nbors >= uwbSettings.goodScanMinAnchors;
+}
+
+static bool stationaryCandidateUnused(const uwbNborSlot_t *nbor)
+{
+    return !stationaryAnchorTried(nbor->address);
+}
+
+static void stationarySessionStart(void)
+{
+    stationarySession.state = STATIONARY_SESSION_ACTIVE;
+    stationarySession.attempts = 0;
+    stationarySession.attemptInProgress = false;
+    stationarySession.waitStart = lib_time->getTimestampS();
+    requestStationaryScan = true;
+}
+
+static void stationarySessionFailed(void)
+{
+    uint32_t backoffMax = asProximitySettings.updateRateSeconds;
+
+    requestStationaryScan = false;
+    if (uwbSettings.stationaryRetryPeriod == 0 || stationarySession.backoffS >= backoffMax)
+    {
+        // Retries off, or the periodic stationary update comes first anyway
+        LOG(LVL_INFO, "Stationary session failed, no retry");
+        stationarySession.state = STATIONARY_SESSION_IDLE;
+        return;
+    }
+    stationarySession.state = STATIONARY_SESSION_BACKOFF;
+    stationarySession.retryAt = lib_time->getTimestampS() + stationarySession.backoffS;
+    LOG(LVL_INFO, "Stationary session failed, retry in %u s", stationarySession.backoffS);
+    stationarySession.backoffS *= 2;
+    if (stationarySession.backoffS > backoffMax)
+    {
+        stationarySession.backoffS = backoffMax;
+    }
+}
+
+/* Called when a ranging of the session has finished, before rangingSlotReady() */
+static void stationarySessionAttemptDone(void)
+{
+    rangingQuality_t q;
+    bool servingLosOk, good;
+
+    stationarySession.attemptInProgress = false;
+    if (stationarySession.state != STATIONARY_SESSION_ACTIVE)
+    {
+        return; // Cancelled by motion while ranging
+    }
+
+    rangingEvaluate(uwbSettings.goodScanMinLos, &q);
+    stationarySession.attempts++;
+
+    servingLosOk = (q.servingLos == 0 || q.servingLos >= uwbSettings.goodScanMinLos);
+    good = q.rssReceived && q.rseReceived && servingLosOk && q.nborAnchorsGoodLos >= uwbSettings.goodScanMinAnchors;
+
+    LOG(LVL_INFO, "Stationary %d/%d RSS %d RSE %d SLOS %u N %d/%d -> %s", stationarySession.attempts, uwbSettings.stationaryAttempts,
+        q.rssReceived, q.rseReceived, q.servingLos, q.nborAnchorsGoodLos, q.nborAnchors, good ? "GOOD" : "BAD");
+
+    if (good)
+    {
+        stationarySession.state = STATIONARY_SESSION_IDLE;
+        stationarySession.backoffS = uwbSettings.stationaryRetryPeriod;
+    }
+    else if (stationarySession.attempts < uwbSettings.stationaryAttempts)
+    {
+        requestStationaryScan = true;
+        stationarySession.waitStart = lib_time->getTimestampS();
+    }
+    else
+    {
+        stationarySessionFailed();
+    }
+}
+
+/*
+ * Which serving anchors a stationary attempt may use.
+ * First attempt: the best anchor, or the next anchor of the hopping round (key 29).
+ * Retries (or a first attempt that waited too long): an anchor not yet used in this session, preferring
+ * one whose own table holds enough anchors to answer with goodScanMinAnchors RSTs.
+ */
+static bool timerStationaryNborAllowed(const uwbNborSlot_t *nbor)
+{
+    bool waitExpired = (lib_time->getTimestampS() - stationarySession.waitStart) > STATIONARY_ATTEMPT_WAIT_S;
+
+    if (stationarySession.attempts == 0 && !waitExpired)
+    {
+        if (uwbSettings.servingAnchorHopping)
+        {
+            return nborManagerHopIsNborDue(nbor);
+        }
+        return nbor->isBestNbor;
+    }
+    if (nborManagerAnyNbor(stationaryCandidateUnusedCapable))
+    {
+        return stationaryCandidateUnusedCapable(nbor);
+    }
+    if (nborManagerAnyNbor(stationaryCandidateUnused))
+    {
+        return stationaryCandidateUnused(nbor);
+    }
+    return true;
+}
+
+/* Run from the slot task: start a backed-off session when due */
+static void stationarySessionTick(uint32_t now)
+{
+    if (stationarySession.state == STATIONARY_SESSION_BACKOFF && now >= stationarySession.retryAt && !asProximityIsDeviceInMotion())
+    {
+        LOG(LVL_INFO, "Stationary retry session");
+        stationarySessionStart();
+    }
+}
+
+asProtoStatus_e asUWBTimerReadServingAnchorHopping(asProtoValue_t *value)
+{
+    value->boolean = uwbSettings.servingAnchorHopping;
+    return AS_PROTO_STATUS_OK;
+}
+
+asProtoStatus_e asUWBTimerWriteServingAnchorHopping(const asProtoValue_t *value)
+{
+    LOG(LVL_INFO, "WRITE Serving Anchor Hopping: %d", value->boolean);
+    if (uwbSettings.servingAnchorHopping != value->boolean)
+    {
+        // Start a fresh round when the strategy changes
+        nborManagerHopReset();
+    }
+    uwbSettings.servingAnchorHopping = value->boolean;
+    asStorageWriteUwbSettings(&uwbSettings, sizeof(uwbSettings));
+    return AS_PROTO_STATUS_OK;
+}
+
+/* Keys 30 - 33. Ranges are checked by the protocol engine. */
+#define UWB_SETTING_UINT_RW(name, field)                                      \
+    asProtoStatus_e asUWBTimerRead##name(asProtoValue_t *value)               \
+    {                                                                         \
+        value->u32 = uwbSettings.field;                                       \
+        return AS_PROTO_STATUS_OK;                                            \
+    }                                                                         \
+    asProtoStatus_e asUWBTimerWrite##name(const asProtoValue_t *value)        \
+    {                                                                         \
+        LOG(LVL_INFO, "WRITE " #name ": %u", value->u32);                     \
+        uwbSettings.field = value->u32;                                       \
+        asStorageWriteUwbSettings(&uwbSettings, sizeof(uwbSettings));         \
+        return AS_PROTO_STATUS_OK;                                            \
+    }
+
+UWB_SETTING_UINT_RW(StationaryAttempts, stationaryAttempts)
+UWB_SETTING_UINT_RW(GoodScanMinAnchors, goodScanMinAnchors)
+UWB_SETTING_UINT_RW(GoodScanMinLos, goodScanMinLos)
+UWB_SETTING_UINT_RW(StationaryRetryPeriod, stationaryRetryPeriod)
+#endif
 
 typedef enum
 {
@@ -278,19 +542,6 @@ uint32_t uwbChipsetControlTask()
             // Check if we have comms with DW1000
             flagReInitRequired = !uwbDisableRX();
             asUWBSleep();
-            // if (uwbChipsetTaskRequested == UWB_CHIPSET_REQUEST_RANGING)
-            // {
-            //     flagStationaryNotSuccessful = !rangingSlotReady();
-            //     if (flagStationaryNotSuccessful)
-            //     {
-            //         stationaryScanAttempts++;
-            //     }
-            //     if (!rangingCommsReceived())
-            //     {
-            //         // Check if we have received any data, if not re-init to be safe.
-            //         flagReInitRequired = true;
-            //     }
-            // }
             if (uwbChipsetTaskRequested == UWB_CHIPSET_REQUEST_DISCOVERY || uwbChipsetTaskRequested == UWB_CHIPSET_REQUEST_RANGING)
             {
                 LOG(LVL_INFO, "Printing Slots");
@@ -300,6 +551,10 @@ uint32_t uwbChipsetControlTask()
             nborManagerProcessForBestAnchor();
             if (uwbChipsetTaskRequested == UWB_CHIPSET_REQUEST_RANGING)
             {
+                if (stationarySession.attemptInProgress)
+                {
+                    stationarySessionAttemptDone(); // Evaluates the slot, so before rangingSlotReady()
+                }
                 rangingSlotReady();
                 // App_Scheduler_addTask_execTime(rangingSlotReady, APP_SCHEDULER_SCHEDULE_ASAP, 500); // Delay this by 2mS
             }
@@ -316,9 +571,6 @@ uint32_t uwbChipsetControlTask()
 }
 
 #define WIREPAS_DISCONNECTED_TIME_SECONDS 300
-
-bool requestMotionScan;
-bool requestStationaryScan;
 
 /*
  * Period of the UWB sleep guard while UWB is idle.
@@ -402,6 +654,7 @@ static uint32_t timerTickTask()
     else
     {
 #ifdef AS_RTLS_ROLE_TAG
+        stationarySessionTick(currentTimestamp);
 
         if (requestStationaryScan || requestMotionScan)
         {
@@ -431,11 +684,20 @@ static uint32_t timerTickTask()
                         rangingStart(isMotionScan);
                         App_Scheduler_addTask_execTime(uwbChipsetControlTask, requireNborRST->slotOffset - 2, 500);
                     }
-                    else if (requestStationaryScan && requireNborRST->isBestNbor)
+                    else if (requestStationaryScan && !asProximityIsDeviceInMotion() && timerStationaryNborAllowed(requireNborRST))
                     {
                         requestStationaryScan = false;
                         isMotionScan = false;
-                        LOG(LVL_INFO, "R Stationary %u %d", requireNborRST->address, requireNborRST->nbors);
+                        if (uwbSettings.servingAnchorHopping && stationarySession.attempts == 0)
+                        {
+                            nborManagerHopMarkUsed(requireNborRST);
+                        }
+                        if (stationarySession.attempts < STATIONARY_ATTEMPTS_MAX)
+                        {
+                            stationarySession.tried[stationarySession.attempts] = requireNborRST->address;
+                        }
+                        stationarySession.attemptInProgress = true;
+                        LOG(LVL_INFO, "R Stationary %u %d att %d%s", requireNborRST->address, requireNborRST->nbors, stationarySession.attempts + 1, uwbSettings.servingAnchorHopping ? " (hop)" : "");
                         uwbChipsetControlTaskState = UWB_CHIPSET_CONTROL_STATE_WK1;
                         uwbChipsetTaskRequested = UWB_CHIPSET_REQUEST_RANGING;
                         rangingStart(isMotionScan);
@@ -446,8 +708,12 @@ static uint32_t timerTickTask()
                 {
                     // Since we are not near any HR Anchors, we have to abondon
                     LOG(LVL_INFO, "No Nbors Available!");
-                    requestStationaryScan = false;
                     requestMotionScan = false;
+                    if (requestStationaryScan && stationarySession.state == STATIONARY_SESSION_ACTIVE)
+                    {
+                        stationarySessionFailed(); // Clears requestStationaryScan
+                    }
+                    requestStationaryScan = false;
                 }
             }
         }
@@ -593,6 +859,12 @@ void asTimerInit()
 
     nborManagerInit();
 
+#ifdef AS_RTLS_ROLE_TAG
+    timerLoadSettings();
+    stationarySession.state = STATIONARY_SESSION_IDLE;
+    stationarySession.backoffS = uwbSettings.stationaryRetryPeriod;
+#endif
+
     timerAssignRangingSlot();
 
     currentSlotIdx = 0;
@@ -624,11 +896,26 @@ int16_t timerGetSlotForNbor(uint16_t nextSlotIn, uint8_t nborSlotIdx)
 void asUWBTimerRequestMotionScan()
 {
     requestMotionScan = true;
+#ifdef AS_RTLS_ROLE_TAG
+    // The tag is moving: any stationary session or retry no longer describes the current position
+    if (stationarySession.state != STATIONARY_SESSION_IDLE)
+    {
+        LOG(LVL_INFO, "Stationary session cancelled by motion");
+    }
+    stationarySession.state = STATIONARY_SESSION_IDLE;
+    requestStationaryScan = false;
+#endif
 }
 
 void asUWBTimerRequestStationaryScan()
 {
+#ifdef AS_RTLS_ROLE_TAG
+    // A new stationary request (end of motion or periodic update) starts a new session with a fresh backoff
+    stationarySession.backoffS = uwbSettings.stationaryRetryPeriod;
+    stationarySessionStart();
+#else
     requestStationaryScan = true;
+#endif
 }
 
 void asUWBTimerInidicateCollisionDetected()

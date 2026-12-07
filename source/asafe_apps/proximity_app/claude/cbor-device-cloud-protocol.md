@@ -148,8 +148,13 @@ This is the master list of data keys, and it will be updated as the protocol gro
 | 26 | Connection Change Scan Time | Entry/Exit (tag) | Unsigned Integer | R/W | Door scan time after a connection change, in **seconds**. `0` = off. Range **0 – 60**. Default 15. |
 | 27 | Fast Reconnect Enabled | Entry/Exit (tag) | Boolean | R/W | Force a Wirepas scan when a door episode starts while disconnected. Default `true`. |
 | 28 | Door Advert Enabled | Entry/Exit (anchor) | Boolean | R/W | Anchor sends the entry/exit door advert. Default `false`. |
+| 29 | Serving Anchor Hopping | UWB (tag) | Boolean | R/W | `false` = stationary scans range with the best anchor only. `true` = each stationary scan uses a different anchor in range, cycling through all of them before repeating. Motion scans are not affected. Default `false`. With retries (key 30), hopping chooses the serving anchor of the first attempt of each stationary session. |
+| 30 | Stationary Ranging Attempts | UWB (tag) | Unsigned Integer | R/W | Maximum ranging attempts per stationary session. The tag stops early after a good scan (keys 31, 32). Each retry uses a serving anchor not yet used in the session. `1` = single attempt (previous behaviour). Range **1 – 10**. Default 3. See §6.4. |
+| 31 | Good Scan Min Anchors | UWB (tag) | Unsigned Integer | R/W | Neighbour anchors (serving anchor excluded) with acceptable LOS that a stationary scan needs to count as good. Range **1 – 10**. Default 3. |
+| 32 | Good Scan Min LOS | UWB (tag) | Unsigned Integer | R/W | Minimum `losQuality` for a link to count as acceptable (`1` = NLOS … `255` = LOS). Links with unknown LOS (`0`) are accepted. `0` = LOS not checked. Range **0 – 255**. Default 65. |
+| 33 | Stationary Retry Period | UWB (tag) | Unsigned Integer | R/W | Delay before a new stationary session when no attempt was good, in **seconds**. Doubles after each failed session, up to the stationary update period (key 11). `0` = no retry sessions. Range **0 – 3600**. Default 60. |
 
-Keys 19 – 27 return `UNSUPPORTED_OP` on anchors, and key 28 returns `UNSUPPORTED_OP` on tags.
+Keys 19 – 27 and 29 – 33 return `UNSUPPORTED_OP` on anchors, and key 28 returns `UNSUPPORTED_OP` on tags.
 
 ### 6.1 Node Role Values (Key 3)
 
@@ -220,6 +225,21 @@ Ping checks that the device is reachable and listening on the network.
 
 - The only accepted values for now are `0` and `1`. Any other value is rejected with `OUT_OF_RANGE`.
 - More modes may be added later. Adding a mode is not a breaking change (§4.3), so it doesn't change the protocol version.
+
+### 6.4 Stationary Ranging Sessions (Keys 29 – 33)
+
+A tag in motion cannot repeat a bad scan, because it has already moved. A still tag can. Each stationary request starts a **session**: the end-of-motion update and each periodic update (key 11).
+
+1. The tag waits until it is not in motion, then ranges with the best anchor, or the next anchor of the hopping round if key 29 is set.
+2. The scan is **good** when all of these hold:
+   - the RSS and RSE of the serving anchor were received;
+   - the serving anchor link has `losQuality` ≥ key 32 (or unknown);
+   - at least key 31 neighbour anchors were heard with `losQuality` ≥ key 32 (or unknown).
+3. A good scan ends the session. Otherwise the tag ranges again with a serving anchor not yet used in the session. It prefers anchors whose neighbour count is at least key 31. It stops after key 30 attempts.
+4. If no attempt was good, a new session starts after key 33 seconds. The delay doubles after each failed session, up to key 11.
+5. Motion cancels the session and any pending retry.
+
+Every attempt is reported as a normal stationary HR TIMING message. The cloud should fuse all stationary reports between two motion reports (see `device-to-cloud.md` §2.4.4).
 
 ## 7. Examples
 
@@ -425,3 +445,4 @@ Keys 5, 6 and 8 carry secret key material in clear CBOR. This protocol assumes t
 | 0.21 | 2026-10-26 | Added keys 17 UWB Operation Enabled and 18 Device Management Enabled (Device, Boolean, R/W), and example 7.8. |
 | 0.22 | 2026-11-09 | Node Role (key 3, §6.1) now uses the Wirepas SDK `app_lib_settings_role_e` values exactly; the earlier base-role + flag encoding (e.g. `0x82`) was wrong. Example 7.1 updated to `0x42`. |
 | 0.23 | 2026-11-30 | Added Entry/Exit keys 19 – 27 (tag) and 28 (anchor). See `specEntryExit.md` §5.1. |
+| 0.24 | 2026-12-07 | Added UWB tag keys 30 – 33 for stationary ranging sessions (§6.4). |

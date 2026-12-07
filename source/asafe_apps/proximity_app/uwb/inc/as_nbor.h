@@ -50,4 +50,12 @@ uwbNborSlot_t *nborManagerRequireNborRST(uint32_t timerSlot);
 uint8_t nborManagerGetOffset();
 uint8_t nborManagerGetAvailableAnchors();
 
+/* Returns true if at least one nbor in the table satisfies the predicate */
+bool nborManagerAnyNbor(bool (*predicate)(const uwbNborSlot_t *nbor));
+
+/* Serving anchor hopping (tag, stationary scans) */
+void nborManagerHopReset();
+bool nborManagerHopIsNborDue(const uwbNborSlot_t *nbor);
+void nborManagerHopMarkUsed(const uwbNborSlot_t *nbor);
+
 #endif //__UWB_NBOR_H_

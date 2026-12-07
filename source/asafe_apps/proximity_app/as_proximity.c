@@ -160,7 +160,7 @@ static void nborScanReceivedBeaconCB(const app_lib_state_beacon_rx_t *beacon)
 
 static void scanend_cb(app_lib_stack_event_e event, void *param_p)
 {
-    uint8_t seq = 0;
+    static uint8_t seq = 0;
     if (event == APP_LIB_STATE_STACK_EVENT_SCAN_STOPPED)
     {
         LOG(LVL_INFO, "Scan Ended.  Found %d neighbors", nborIdx);
