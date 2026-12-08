@@ -48,6 +48,7 @@
 #include "as_spi.h"
 #include "random.h"
 #include "as_wirepas.h"
+#include "as_settingsUpload.h"
 
 #include "as_manufacturing.h"
 
@@ -315,6 +316,9 @@ void App_init(const app_global_functions_t *functions)
 #endif
 
         asWirepasInit();
+
+        // Upload the current settings to the cloud settings service (claude/cbor-device-cloud-protocol.md §10)
+        asSettingsUploadInit();
 
         // Node is provisioned, enable proxy mode if required
         Stack_State_startStack();

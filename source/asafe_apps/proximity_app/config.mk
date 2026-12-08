@@ -47,7 +47,8 @@ APP_PRINTING=no
 
 # Use App Scheduler and configure it
 APP_SCHEDULER=yes
-APP_SCHEDULER_TASKS=12
+# +1 for the settings upload task (as_settingsUpload.c)
+APP_SCHEDULER_TASKS=13
 
 # Extra Stack State callbacks used by the app: as_proximity (SR scan end) and asBLEScanner (Wirepas scan start/stop)
 STACK_STATE_CBS=2
@@ -121,7 +122,9 @@ endif
 #1.0.1.4 - Release version for ASAFE.  Manufactured Devices and OTAPed devices (KKM and MINEW) received this version in Nov 2026
 #1.0.1.5 - Entry/Exit detection: door anchor BLE advert (asBLEAdvertiser) and tag proximity reports + entry/exit heartbeat (asBLEScanner). See claude/specEntryExit.md
 #		 - ServingAnchor hopping to allow for calibration of the anchor network.  See claude/specServingAnchor.md
-#1.0.1.6 - Added support for LOS metric.
+#1.0.1.6 - Added support for LOS metric in both the tag and the anchor
+#        - Added support for sessions in the tag to allow it to better manage stationary scans.
+#        - Settings upload: tag and anchor send their settings (keys 9-33) to endpoint 3 every hour and after a change.
 
 # App version
 app_major=1

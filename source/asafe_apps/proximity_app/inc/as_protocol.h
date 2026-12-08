@@ -26,6 +26,11 @@
 #define AS_PROTOCOL_ENDPOINT_REQUEST_DST 10
 #define AS_PROTOCOL_ENDPOINT_RESPONSE_SRC 10
 #define AS_PROTOCOL_ENDPOINT_RESPONSE_DST 2
+#define AS_PROTOCOL_ENDPOINT_SETTINGS_DST 3 /* Settings upload NOTIFY (§10) */
+
+/* Data keys included in the settings upload (§10): every readable key in this range that the device supports */
+#define AS_PROTO_SETTINGS_FIRST_KEY AS_PROTO_KEY_HEARTBEAT
+#define AS_PROTO_SETTINGS_LAST_KEY AS_PROTO_KEY_STATIONARY_RETRY_PERIOD
 
 /* Control field keys (§4) */
 #define AS_PROTO_CTRL_OPERATION (-1)
@@ -160,5 +165,16 @@ typedef struct
  * \return  Length of the response to send, 0 if nothing must be sent
  */
 size_t asProtocolProcessRequest(const uint8_t *request, size_t requestLen, uint8_t *response, size_t responseSize);
+
+/**
+ * \brief   Builds the settings upload NOTIFY (§10): {-1: NOTIFY, -2: sequence, -6: version, <settings>}.
+ *          Holds every key in AS_PROTO_SETTINGS_FIRST_KEY .. AS_PROTO_SETTINGS_LAST_KEY that this device
+ *          can read. Keys the device does not support (role or build specific) are left out.
+ * \param   out      Buffer for the message, at least AS_PROTOCOL_MAX_MSG_SIZE bytes
+ * \param   outSize  Size of the buffer
+ * \param   sequence Sequence number of the notification
+ * \return  Length of the message, 0 if it could not be built
+ */
+size_t asProtocolEncodeSettings(uint8_t *out, size_t outSize, uint16_t sequence);
 
 #endif /* __AS_PROTOCOL_H_ */

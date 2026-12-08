@@ -14,6 +14,8 @@
  *          valid (all-or-nothing). The handlers are templates: they log the request and
  *          return OK but do not act on the device yet. Add device code where marked TODO.
  *          Read handlers return placeholder values until implemented.
+ *
+ *          asProtocolEncodeSettings() builds the settings upload NOTIFY (§10), sent by as_settingsUpload.c.
  */
 
 #include <string.h>
@@ -25,6 +27,7 @@
 #include "as_provisioning.h"
 #include "as_wirepas.h"
 #include "as_buzzer.h"
+#include "as_settingsUpload.h"
 #ifdef AS_RTLS_ROLE_TAG
 #include "asBLEScanner.h"
 #endif
@@ -747,6 +750,65 @@ static void asProtoEncodeValue(cborWriter_t *w, const asProtoKeyInfo_t *info, co
 }
 
 /**
+ * \brief   True if \p info is a key of the settings upload (§10)
+ */
+static bool asProtoIsUploadedSetting(const asProtoKeyInfo_t *info)
+{
+    return info->key >= AS_PROTO_SETTINGS_FIRST_KEY && info->key <= AS_PROTO_SETTINGS_LAST_KEY &&
+           info->read != NULL && info->type != AS_PROTO_TYPE_NULL;
+}
+
+size_t asProtocolEncodeSettings(uint8_t *out, size_t outSize, uint16_t sequence)
+{
+    uint8_t dataBuf[AS_PROTOCOL_MAX_MSG_SIZE];
+    cborWriter_t data;
+    cborWriter_t w;
+    uint8_t numData = 0;
+
+    // Data pairs first: the map header needs the entry count up front
+    cborWriterInit(&data, dataBuf, sizeof(dataBuf));
+    for (uint8_t i = 0; i < asProtoKeyTableSize; i++)
+    {
+        const asProtoKeyInfo_t *info = &asProtoKeyTable[i];
+        asProtoValue_t value;
+
+        if (!asProtoIsUploadedSetting(info))
+        {
+            continue;
+        }
+
+        memset(&value, 0, sizeof(value));
+        if (info->read(&value) != AS_PROTO_STATUS_OK)
+        {
+            continue; // Not supported by this role / build
+        }
+
+        cborPutUint(&data, info->key);
+        asProtoEncodeValue(&data, info, &value);
+        numData++;
+    }
+
+    cborWriterInit(&w, out, outSize);
+    cborPutMapHeader(&w, 3 + numData);
+    cborPutInt(&w, AS_PROTO_CTRL_OPERATION);
+    cborPutUint(&w, AS_PROTO_OP_NOTIFY);
+    cborPutInt(&w, AS_PROTO_CTRL_SEQUENCE);
+    cborPutUint(&w, sequence);
+    cborPutInt(&w, AS_PROTO_CTRL_VERSION);
+    cborPutUint(&w, AS_PROTOCOL_VERSION);
+    cborPutRaw(&w, dataBuf, data.pos);
+
+    if (data.overflow || w.overflow || w.pos > AS_PROTOCOL_MAX_MSG_SIZE)
+    {
+        LOG(LVL_ERROR, "Settings upload does not fit in %d bytes", AS_PROTOCOL_MAX_MSG_SIZE);
+        return 0;
+    }
+
+    LOG(LVL_INFO, "Settings upload seq %u, %u values, %u bytes", sequence, numData, (unsigned int)w.pos);
+    return w.pos;
+}
+
+/**
  * \brief   Handles a READ: returns every requested key that can be read, lists the others in -5 (§4.2)
  */
 static size_t asProtoHandleRead(const uint8_t *request, size_t requestLen, const asProtoRequest_t *req,
@@ -947,6 +1009,7 @@ static size_t asProtoHandleWrite(const uint8_t *request, size_t requestLen, cons
     }
 
     // Pass 2: everything is valid, apply
+    bool settingsChanged = false;
     for (uint8_t i = 0; i < numPending; i++)
     {
         const asProtoKeyInfo_t *info = pendingWrites[i].info;
@@ -956,6 +1019,16 @@ static size_t asProtoHandleWrite(const uint8_t *request, size_t requestLen, cons
         {
             asProtoAddKeyError(&rsp, info->key, status);
         }
+        else if (asProtoIsUploadedSetting(info))
+        {
+            settingsChanged = true;
+        }
+    }
+
+    // Upload the new settings to the cloud (§10). Debounced, so a burst of WRITEs gives one upload.
+    if (settingsChanged)
+    {
+        asSettingsUploadRequest();
     }
 
     return asProtoEncodeFull(response, responseSize, req->sequence, rsp.firstError, &rsp);

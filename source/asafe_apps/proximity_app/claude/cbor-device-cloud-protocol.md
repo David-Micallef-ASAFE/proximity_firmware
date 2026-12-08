@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Status** | Draft |
-| **Version** | 0.22 |
-| **Last updated** | 2026-11-09 |
+| **Version** | 0.25 |
+| **Last updated** | 2026-12-08 |
 | **Owner** | David Micallef |
 
 ---
@@ -13,7 +13,7 @@
 
 This document defines the application-layer message format exchanged between a device and the cloud system. Messages are encoded as [CBOR (RFC 8949)](https://www.rfc-editor.org/rfc/rfc8949).
 
-The device communicates over **Wirepas**. §9 defines which Wirepas endpoints carry these messages.
+The device communicates over **Wirepas**. §9 defines which Wirepas endpoints carry these messages. §10 defines the settings upload, which the device sends on its own to the cloud settings service.
 
 **Out of scope:** everything else about how messages are moved (Wirepas routing, gateway, MQTT/backend, etc.), transport-level security, and retries/acknowledgement at the transport layer.
 
@@ -70,7 +70,7 @@ A sender **must not** emit a message larger than 100 bytes. If a set of values d
 | 1 | `READ` | Cloud → Device | Request the values of the keys in `−4` |
 | 2 | `WRITE` | Cloud → Device | Set the values of the data keys in the map |
 | 3 | `RESPONSE` | Device → Cloud | Reply to a `READ` or `WRITE`. Carries the `−3` status, plus the values that were read. |
-| 4 | `NOTIFY` | Device → Cloud | Unsolicited report of one or more data keys (e.g. on boot or change) |
+| 4 | `NOTIFY` | Device → Cloud | Unsolicited report of one or more data keys (e.g. on boot or change). The settings upload (§10) is a `NOTIFY`. |
 
 ### 4.2 Semantics
 
@@ -395,9 +395,10 @@ The rules below cover how protocol messages are carried in Wirepas data packets.
 |---|---|---|
 | Cloud → Device (`READ`, `WRITE`) | **Any** (0–255) | **10** |
 | Device → Cloud (`RESPONSE`, `NOTIFY`) | Device's configured endpoint | **2** |
+| Device → Cloud (settings upload `NOTIFY`, §10) | Same as `RESPONSE` (**10**) | **3** |
 
 - The device **must** accept and process packets on **Destination Endpoint 10**, whatever the Source Endpoint.
-- All device-to-cloud messages are sent to **Destination Endpoint 2**. The Source Endpoint is whatever the device is configured to use.
+- All device-to-cloud messages are sent to **Destination Endpoint 2**, except the settings upload (§10), which goes to **Destination Endpoint 3**. The Source Endpoint is whatever the device is configured to use.
 - Packets on any other destination endpoint are not part of this protocol. The device ignores them, or passes them to another application if one is registered on that endpoint.
 
 ### 9.2 Payload
@@ -410,15 +411,118 @@ The rules below cover how protocol messages are carried in Wirepas data packets.
 
 - The device sends all device-to-cloud messages, both `RESPONSE` and `NOTIFY`, to **any sink**.
 
-## 10. Security Considerations
+## 10. Settings Upload (Cloud Settings Service)
+
+Every device uploads its current settings to the cloud settings service, so the cloud always holds a copy of each device's configuration without having to `READ` it.
+
+### 10.1 Message
+
+The upload is a `NOTIFY` (§4.1) sent to **Destination Endpoint 3** (§9.1):
+
+```
+{-1: 4, -2: <sequence>, -6: 1, <key>: <value>, …}
+```
+
+- `−2` is the device's own upload counter. It starts at 0 on boot, goes up by 1 after each upload and wraps at 0xFFFF. The cloud can use it to spot missed uploads, but a reset of the counter just means the device restarted.
+- `−6` is always included, as for every `NOTIFY` (§4.3).
+- The data keys are the device's current values, encoded as in a `READ` response.
+- No response is expected (§4.2).
+
+### 10.2 Keys Sent
+
+The upload carries every **readable setting from key 9 to key 33 that the device supports**. Each device leaves out:
+
+- command keys 13, 14 and 16 (they aren't settings);
+- keys that belong to the other role, e.g. key 28 is never sent by a tag and keys 11, 12, 19 – 27 and 29 – 33 are never sent by an anchor;
+- keys the device's build doesn't support (the UWB keys on devices without UWB).
+
+Keys 1 – 8 (Wirepas and provisioning) are **not** sent.
+
+**Tag**
+
+| Key | Name |
+|---|---|
+| 9 | Heartbeat |
+| 11 | Tag – Stationary Update Period |
+| 12 | Tag – Motion Update Period |
+| 15 | Mode |
+| 17 | UWB Operation Enabled ¹ |
+| 18 | Device Management Enabled |
+| 19 – 27 | Entry/Exit tag settings |
+| 29 – 33 | UWB stationary ranging settings ¹ |
+
+¹ Only on tags with UWB. The SR tags (Minew MBT02, E9, C10) leave out keys 17 and 29 – 33.
+
+**Anchor**
+
+| Key | Name |
+|---|---|
+| 9 | Heartbeat |
+| 10 | Anchor Slot |
+| 15 | Mode |
+| 17 | UWB Operation Enabled ¹ |
+| 18 | Device Management Enabled |
+| 28 | Door Advert Enabled |
+
+¹ Only on anchors with UWB.
+
+The cloud should treat the upload as the **complete** settings of that device: a key that is missing is one the device doesn't support.
+
+### 10.3 When It Is Sent
+
+| Trigger | When |
+|---|---|
+| Start-up | 30 seconds after the device starts (once provisioned) |
+| Periodic | Every **1 hour** after the last upload |
+| Settings change | **5 seconds** after a successful `WRITE` that changed any of the keys in §10.2. Another such `WRITE` during the 5 seconds restarts the wait, so a burst of writes gives a single upload. |
+
+- An upload after a change also restarts the 1-hour period.
+- A `WRITE` that only carries commands (keys 13, 14, 16) or keys 1 – 8 doesn't trigger an upload.
+- Only changes made through this protocol trigger an upload. Changes made another way (e.g. NFC or button) show up in the next periodic upload.
+- If the device has no route to a sink, or the send fails, it tries again every 10 seconds until the upload goes out.
+
+### 10.4 Size
+
+| Item | Bytes |
+|---|---|
+| Map header (≤ 23 entries) | 1 |
+| Operation, Sequence (≤ 65535), Protocol Version | 2 + 4 + 2 |
+| Tag data, worst case (20 keys) | 73 |
+| Anchor data, worst case (6 keys) | 17 |
+| **Tag upload, worst case** | **82** |
+| **Anchor upload, worst case** | **26** |
+
+Both fit in a single 100-byte message. Keys added to the range later must keep the tag upload within 100 bytes, or the upload has to be split.
+
+### 10.5 Examples
+
+**Tag (UWB), sequence 0 — 67 bytes**
+```
+{-1: 4, -2: 0, -6: 1,
+  9: 3600, 11: 86400, 12: 10, 15: 1, 17: true, 18: true,
+  19: false, 20: 60, 21: 60, 22: 6, 23: 3, 24: 30, 25: 6, 26: 15, 27: true,
+  29: false, 30: 3, 31: 3, 32: 65, 33: 60}
+B7 20 04 21 00 25 01
+09 19 0E 10 0B 1A 00 01 51 80 0C 0A 0F 01 11 F5 12 F5
+13 F4 14 18 3C 15 18 3C 16 06 17 03 18 18 18 1E 18 19 06 18 1A 0F 18 1B F5
+18 1D F4 18 1E 03 18 1F 03 18 20 18 41 18 21 18 3C
+```
+
+**Anchor, sequence 0 — 22 bytes**
+```
+{-1: 4, -2: 0, -6: 1, 9: 3600, 10: 5, 15: 1, 17: true, 18: true, 28: false}
+A9 20 04 21 00 25 01 09 19 0E 10 0A 05 0F 01 11 F5 12 F5 18 1C F4
+```
+
+## 11. Security Considerations
 
 Keys 5, 6 and 8 carry secret key material in clear CBOR. This protocol assumes the transport provides confidentiality and integrity. If it can't guarantee that, an application-layer protection scheme (e.g. COSE_Encrypt0) must be added. COSE adds overhead that has to fit within the 100-byte budget.
 
-## 11. Open Questions
+## 12. Open Questions
 
 - [ ] Mode (key 15): does a mode change take effect immediately, or after a delay or reset (as for Wirepas settings)? What mode does a new or unprovisioned device start in?
 
-## 12. Change Log
+## 13. Change Log
 
 | Version | Date | Change |
 |---|---|---|
@@ -446,3 +550,4 @@ Keys 5, 6 and 8 carry secret key material in clear CBOR. This protocol assumes t
 | 0.22 | 2026-11-09 | Node Role (key 3, §6.1) now uses the Wirepas SDK `app_lib_settings_role_e` values exactly; the earlier base-role + flag encoding (e.g. `0x82`) was wrong. Example 7.1 updated to `0x42`. |
 | 0.23 | 2026-11-30 | Added Entry/Exit keys 19 – 27 (tag) and 28 (anchor). See `specEntryExit.md` §5.1. |
 | 0.24 | 2026-12-07 | Added UWB tag keys 30 – 33 for stationary ranging sessions (§6.4). |
+| 0.25 | 2026-12-08 | Added the settings upload (§10): devices send their settings (keys 9 – 33 they support) as a `NOTIFY` to Destination Endpoint 3 on start-up, every hour and after a change. |

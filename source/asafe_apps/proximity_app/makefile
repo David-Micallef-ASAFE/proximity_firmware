@@ -67,6 +67,7 @@ SRCS += $(SRCS_PATH)as_wirepas.c
 #ASAFE Device <-> Cloud CBOR Protocol
 SRCS += $(SRCS_PATH)as_cbor.c
 SRCS += $(SRCS_PATH)as_protocol.c
+SRCS += $(SRCS_PATH)as_settingsUpload.c
 
 #ASAFE GPIO Connector
 SRCS += $(SRCS_PATH)drivers/gpio/as_gpio.c
